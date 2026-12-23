@@ -14,7 +14,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from . import embed
-from .store import read_front_matter
+from .store import _readable, read_front_matter
 
 log = logging.getLogger(__name__)
 INDEXED = (".md", ".txt")
@@ -182,6 +182,8 @@ class Index:
         for path in paths:
             rel = path.relative_to(self.root)
             if rel.as_posix() in SKIP_FILES or path.suffix.lower() not in (*INDEXED, ".jsonl") or not path.is_file():
+                continue
+            if _readable(rel.as_posix()) != rel.as_posix():  # SQLite can't take the name, and nothing would be found at all
                 continue
             if rel.parts[0] == "senses":
                 if path.suffix == ".jsonl" and len(rel.parts) == 3 and rel.parts[1] in SENSES_INDEXED:

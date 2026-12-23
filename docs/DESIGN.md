@@ -1004,19 +1004,24 @@ config.toml), with Claude stopped: a running Claude would still have the convers
 The time counts back from when the message was sent, and runs up to now. Over a day it asks for a "yes". The minute
 timer is held off meanwhile. In order:
 
-- **Errands** begun or still busy in that time are stopped and their folders deleted, with the errand browser's
-  history, form entries and cache. Its sign-ins stay.
+- **Errands** begun or still busy in that time are stopped. Once the data folder is done, their folders are deleted,
+  with the errand browser's history, form entries and cache. Its sign-ins stay.
 - **The stretch** goes into `forgotten.json` in the config folder: from when to when, nothing else. The senses and the
   mail check leave out what falls in one, so the browser, the shell, Claude's transcripts and Gmail don't bring it back.
-- **The chat's conversation**: the transcripts of the data folder's own Claude sessions are cut at the last prompt
-  boundary before it (a turn under way goes whole), so the conversation carries on from there. Files sent in the chat
-  since go too.
 - **The data folder**: compared with the last commit before it. New files go; changed ones go back, line by line, but
   a line or file deleted since stays deleted; one only moved goes back. Mail, day records, reminders and suggestions
   lose the entries from that time and keep the rest as it is now. `AGENTS.md` and the settings stay. Then everything
-  after that commit becomes one new commit, and the old ones are pruned from git.
+  after that commit becomes one new commit, and the old ones are pruned from git. It is all or nothing: what isn't
+  committed yet is committed first, and when a file can't be done, the folder is put back from that commit, nothing else
+  is touched and the message names the file.
+- **The chat's conversation**: the transcripts of the data folder's own Claude sessions are cut at the last prompt
+  boundary before it (a turn under way goes whole), so the conversation carries on from there. Files sent in the chat
+  since go too.
 - **What is made from it**: presence, the search index (vacuumed), backups made since (deleted, one new one made), a
   journal page written since for an earlier day (written again without it), `timeline.html`.
+
+From the conversation on, each part is on its own: one that fails doesn't hold up the others, and the message says what is
+still there.
 
 Not touched: the messages on your phone, the emails in Gmail, other projects' Claude sessions, and the programs' own
 histories.

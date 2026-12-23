@@ -2,7 +2,9 @@
 
 import asyncio
 import json
+import os
 import subprocess
+import sys
 from datetime import datetime
 from typing import ClassVar
 
@@ -76,6 +78,24 @@ def test_keep_copies_into_the_inbox_by_date_and_never_overwrites(box, photo):
     assert "save this receipt" in (box.root / first[0].path).read_text()
     with pytest.raises(FilingError):
         box.keep([], "  ")
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="a Mac takes only names that are UTF-8")
+def test_a_name_that_isnt_utf8_is_kept_under_one_that_is(box, tmp_path):
+    odd = tmp_path / os.fsdecode(b"r\xe9sum\xe9.pdf")
+    odd.write_bytes(b"%PDF")
+    kept = box.keep([str(odd)])[0]
+    assert kept.path.endswith("-r_sum_.pdf") and kept.summary == "r_sum_.pdf" and (box.root / kept.path).is_file()
+    assert box.keep_once([str(odd)]) == [kept]
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="a Mac takes only names that are UTF-8")
+def test_search_works_with_such_a_name_from_before(box):
+    (box.root / "inbox" / os.fsdecode(b"caf\xe9.txt")).write_text("a menu")
+    box.file_note("notes", "Boiler", "The engineer comes yearly")
+    index = Index(box.root)
+    index.update()
+    assert index.search("engineer")[0]["path"] == "notes/boiler.md"
 
 
 def test_a_receipt_is_filed_with_a_note_beside_it_and_a_ledger_row(box, photo):

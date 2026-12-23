@@ -218,7 +218,7 @@ class Store:
                 raise FilingError(f"no file at {raw}")
             target = self._free(folder / f"{stamp}-{_safe_name(source.name)}")
             shutil.copy2(source, target)
-            kept.append(Filed(self.rel(target), source.name))
+            kept.append(Filed(self.rel(target), _readable(source.name)))
         if not kept:
             raise FilingError("nothing to keep: give text, files or both")
         self.commit(f"Kept {plural(len(kept), 'item')} in the inbox")
@@ -245,11 +245,11 @@ class Store:
         if not source.is_file():
             return None  # keep says so
         if source.resolve().is_relative_to(self.root / "inbox"):
-            return Filed(self.rel(source.resolve()), source.name)
+            return Filed(self.rel(source.resolve()), _readable(source.name))
         name = _safe_name(source.name)
         for path in self._recent_inbox(when):
             if path.name[7:] == name and filecmp.cmp(path, source, shallow=False):
-                return Filed(self.rel(path), source.name)
+                return Filed(self.rel(path), _readable(source.name))
         return None
 
     def _kept_text(self, text: str, when: datetime) -> Filed | None:
@@ -648,9 +648,16 @@ class Store:
                 return
             self._git(*GIT_ID, "commit", "-q", "-m", message)
 
-    def _git(self, *args: str, check: bool = True) -> subprocess.CompletedProcess:
-        return subprocess.run(["git", *GIT_PLAIN, *args], cwd=self.root, check=check, capture_output=True, text=True,
-                              umask=0o077)
+    def _git(self, *args: str, check: bool = True, raw: bool = False) -> subprocess.CompletedProcess:
+        """What git says comes as text, with a file name that isn't UTF-8 written as Python does itself, or with raw as
+        bytes."""
+        done = subprocess.run(["git", *GIT_PLAIN, *args], cwd=self.root, capture_output=True, umask=0o077, check=False)
+        if not raw:
+            done.stdout = done.stdout.decode("utf-8", "surrogateescape")
+            done.stderr = done.stderr.decode("utf-8", "replace")
+        if check:
+            done.check_returncode()
+        return done
 
     def _ledger_row(self, row: dict[str, str]) -> None:
         path = self.root / "receipts" / "receipts.csv"
@@ -779,8 +786,13 @@ def _suffix(path: Path) -> str:
     return suffix if suffix and suffix != ".md" and re.fullmatch(r"\.[a-z0-9]{1,8}", suffix) else ".file"
 
 
+def _readable(name: str) -> str:
+    """The name without the bytes in it that aren't UTF-8 (out of an old zip file, say): not every program can take them."""
+    return re.sub(r"[\ud800-\udfff]", "_", name)
+
+
 def _safe_name(name: str) -> str:
-    name = re.sub(r'[<>:"/\\|?*\x00-\x1f\[\]]', "_", name).strip(" .")
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f\[\]]', "_", _readable(name)).strip(" .")
     return name[-120:] or "file"
 
 

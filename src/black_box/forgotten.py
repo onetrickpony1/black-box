@@ -32,7 +32,15 @@ def stretches() -> list[Stretch]:
 
 
 def add(start: datetime, until: datetime) -> None:
-    rows = [*stretches(), (start, until)]
+    _write([*stretches(), (start, until)])
+
+
+def take_back(start: datetime, until: datetime) -> None:
+    """For a stretch that couldn't be forgotten after all."""
+    _write([row for row in stretches() if row != (start, until)])
+
+
+def _write(rows: list[Stretch]) -> None:
     file = path()
     file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     tmp = file.with_name(file.name + ".tmp")

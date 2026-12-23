@@ -4,6 +4,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta
@@ -114,6 +115,81 @@ def test_a_file_your_own_git_settings_ignore_goes_too(store, ago, tmp_path):
     go(store)
     assert not [p for p in (store.root / "inbox").rglob("*") if p.is_file() and p.name != ".keep"]
     assert SECRET.encode() not in everything(store.root)
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="a Mac takes only names that are UTF-8")
+def test_a_file_with_a_name_that_isnt_utf8_goes_too(store, ago):
+    inbox = store.root / "inbox"
+    with ago(200):
+        (inbox / os.fsdecode(b"caf\xe9.txt")).write_text("from before")
+        store.commit("old")
+    with ago(5):
+        (inbox / os.fsdecode(b"r\xe9sum\xe9.pdf")).write_text(SECRET)
+        store.commit("new")
+    go(store)
+    assert os.listdir(os.fsencode(inbox)).count(b"caf\xe9.txt") == 1 and SECRET.encode() not in everything(store.root)
+    assert not list(inbox.glob("*.pdf"))
+
+
+def snapshot(root: Path) -> dict:
+    return {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file() and ".git" not in p.parts}
+
+
+def test_a_failure_halfway_leaves_everything_and_says_so(store, ago, tmp_path):
+    folder = tmp_path / "home/.claude/projects" / re.sub(r"[^A-Za-z0-9]", "-", str(store.root))
+    folder.mkdir(parents=True)
+    (folder / "one.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows((5, "p"), (4, "a"))))
+    with ago(200):
+        moved = store.file_note("notes", "Bike", "Red one").path
+        store.file_note("notes", "Attic", "Old lamps")
+        (store.root / "suggestions.json").write_text("[]")
+        store.commit("suggestions")
+    with ago(5):
+        store.remember(f"The {SECRET} plan")
+        store.refile(moved, "things")
+        store.forget("notes/attic.md")
+        errand = errands_root(store.root) / "new"
+        errand.mkdir(parents=True)
+        (errand / "run.json").write_text(json.dumps({"created": (NOW - timedelta(minutes=5)).isoformat()}))
+        (store.root / "suggestions.json").write_text("not JSON")  # comes last, after what has gone back already
+        (store.root / "notes/by-hand.md").write_text("not committed yet")
+    was, untouched = snapshot(store.root), (store.root / "rules.md").stat().st_ctime_ns
+    with pytest.raises(FilingError, match="suggestions.json.*nothing was forgotten"):
+        go(store)
+    assert snapshot(store.root) == was and (store.root / "rules.md").stat().st_ctime_ns == untouched
+    assert SECRET in store._git("show", "HEAD:facts.md").stdout and "Forgot notes/attic.md" in store._git("log").stdout
+    assert store._git("status", "--porcelain").stdout == "" and not forgotten.stretches()
+    assert (folder / "one.jsonl").exists()
+    store.unforget("notes/attic.md")
+    (store.root / "suggestions.json").write_text("[]")
+    assert "Forgotten: everything" in go(store) and SECRET.encode() not in everything(store.root)
+
+
+def test_what_cant_be_put_back_still_loses_nothing(store, ago, monkeypatch):
+    with ago(5):
+        store.remember(f"The {SECRET} plan")
+    def broken(*args):
+        raise OSError("no space left")
+    monkeypatch.setattr(forget, "_history", broken)
+    monkeypatch.setattr(forget, "_put_back", broken)
+    with pytest.raises(FilingError, match="reset --hard"):
+        go(store)
+    store._git("reset", "--hard")
+    assert SECRET in (store.root / "facts.md").read_text()
+
+
+def test_one_thing_that_fails_after_it_doesnt_hold_up_the_rest(store, ago, monkeypatch):
+    from black_box import presence
+    with ago(5):
+        store.remember(f"The {SECRET} plan")
+    for minutes, state in ((5, "away"), (3, "active")):
+        presence.record(state, NOW - timedelta(minutes=minutes))
+    def broken(*args):
+        raise OSError("not now")
+    monkeypatch.setattr(forget, "_conversation", broken)
+    said = go(store)
+    assert "not all of it" in said and "Still there: what we said here (OSError: not now)" in said
+    assert SECRET.encode() not in everything(store.root) and "away" not in presence.log_path().read_text()
 
 
 def test_deleted_things_never_come_back(store, ago):
@@ -317,6 +393,24 @@ def test_the_search_index_holds_nothing_of_it(store, ago):
     assert not any(SECRET.encode() in p.read_bytes() for p in store.root.glob(DB_NAME + "*"))
     index = Index(store.root)
     assert index.search("blue box") and not index.search(SECRET)
+
+
+def test_a_search_index_that_cant_be_cleared_goes_whole(store, ago, monkeypatch):
+    from black_box.index import DB_NAME, Index
+    with ago(5):
+        store.file_note("notes", "Plan", f"the {SECRET} plan")
+    index = Index(store.root)
+    index.update()
+    index.close()
+    def broken(self):
+        raise OSError("not now")
+    with monkeypatch.context() as m:
+        m.setattr(Index, "update", broken)
+        assert "Forgotten: everything" in go(store)
+    assert not list(store.root.glob(DB_NAME + "*"))
+    index = Index(store.root)
+    index.update()
+    assert index.search("blue box")
 
 
 def test_yesterdays_page_written_since_is_written_again_without_it(store, ago):

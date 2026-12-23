@@ -8,6 +8,8 @@ history, the search index, the errands, the chat's own conversation and any back
 - What only says when things happened (mail, the day's records) loses the lines from that time.
 - The history is cut at the last commit before it, and what is left now becomes one new commit.
 - The stretch itself is remembered (`forgotten.py`), so tonight's diary doesn't collect it again.
+- The data folder is first, and all of it or nothing: when a file in it can't be done, everything is put back. What is
+  made from it or kept beside it comes after, each on its own, and what couldn't be done is said.
 
 wrong-number runs this for `!forget` with Claude stopped, since a running Claude would still have the conversation
 in its head and write it back.
@@ -22,6 +24,7 @@ import re
 import shutil
 import subprocess
 import time
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -29,7 +32,7 @@ from pathlib import Path
 
 from . import ahead, calendar, checks, forgotten, loose_ends, money, outbox, plans, said, texts
 from .config import Config, config_dir
-from .store import GIT_ID, GIT_PLAIN, NOTE_KINDS, FilingError, Store, plural
+from .store import GIT_ID, NOTE_KINDS, FilingError, Store, _readable, plural
 
 ASKED_AT = "WRONG_NUMBER_ASKED_AT"  # when `!forget` was sent (seconds), from wrong-number
 CHAT_FILES = "WRONG_NUMBER_FILES"  # the folder with the files sent in that chat
@@ -99,6 +102,7 @@ class Report:
     chat: bool = False
     rewritten: list[date] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)  # what the owner should know went differently
+    whole: bool = True  # False when something of it is still there
 
     def text(self) -> str:
         counts = [plural(n, word) for n, word in ((self.filings, "filing"), (self.reminders, "reminder"),
@@ -107,7 +111,8 @@ class Report:
             counts.append("what we said here")
         what = (", ".join(counts[:-1]) + " and " + counts[-1] if len(counts) > 1 else "".join(counts)) or \
             "nothing was filed then"
-        out = [f"Forgotten: everything from {when(self.start, self.until)} to {when(self.until, self.until)} "
+        head = "Forgotten: everything" if self.whole else "Forgotten, but not all of it: what came in"
+        out = [f"{head} from {when(self.start, self.until)} to {when(self.until, self.until)} "
                f"({what}). This can't be undone."]
         if self.rewritten:
             out.append("I wrote the journal again without it for "
@@ -116,6 +121,16 @@ class Report:
         left = "The messages stay on your phone until you delete them there"
         out.append(left + (", and the emails stay in Gmail." if self.emails else "."))
         return "\n".join(out)
+
+    def then(self, what: str, step: Callable, *args) -> object:
+        """Runs a step after the data folder's. One that fails doesn't hold up the others, and is said."""
+        try:
+            return step(*args)
+        except Exception as exc:  # noqa: BLE001 - whatever it is, the rest still has to go
+            self.whole = False
+            self.notes.append(f"⚠️ Still there: {what} ({type(exc).__name__}: {exc}). Send it again for a slightly longer "
+                              "time.")
+            return None
 
 
 def forget_period(store: Store, words: list[str], cfg: Config, now: datetime | None = None,
@@ -137,24 +152,30 @@ def forget_period(store: Store, words: list[str], cfg: Config, now: datetime | N
     home = home or Path.home()
     with _tick_paused():
         report = Report(start, now)
-        _errands(store, report)  # first: one still running would file its result afterwards
+        errands = _errands(store, report)  # first: one still running would file its result afterwards
         report.until = datetime.now() if live else now  # and whatever came in while they stopped
-        forgotten.add(start, report.until)
-        report.chat = _conversation(home / ".claude", store.root, start)
-        if chat_files is not None:
-            _sent_files(chat_files, start)
         with store.locked():
-            pages = _files(store, report)
-        _presence(start, report.until)
-        _posted(start)
-        said.forget(start, _since)
-        calendar.forget(start, _since)
-        ahead.forget(start, _since)
-        texts.forget(start, _since)
-        outbox.forget(start, _since)
-        _index(store)
+            forgotten.add(start, report.until)
+            try:
+                pages = _files(store, report)
+            except BaseException:
+                forgotten.take_back(start, report.until)
+                raise
+            report.then("the old versions in the folder's history", _prune, store)
+        if errands:
+            report.then("the errands", _delete, errands)
+            report.then("where the errands' browser went", _browser)
+        report.chat = bool(report.then("what we said here", _conversation, home / ".claude", store.root, start))
+        if chat_files is not None:
+            report.then("the files sent here", _sent_files, chat_files, start)
+        report.then("when you came and went", _presence, start, report.until)
+        report.then("what I posted", _posted, start)
+        for what, part in (("what I said", said), ("calendar events", calendar), ("what I looked up ahead", ahead),
+                           ("messages to people", texts), ("emails to send", outbox)):
+            report.then(what, part.forget, start, _since)
+        report.then("the search index", _index, store)
         _backups(store, cfg, report)
-        _journal(store, cfg, pages, report)
+        report.then("the timeline or the journal", _journal, store, cfg, pages, report)
     return report.text()
 
 
@@ -182,9 +203,9 @@ def _tick_paused():
 
 # errands
 
-def _errands(store: Store, report: Report) -> None:
+def _errands(store: Store, report: Report) -> list[Path]:
+    """Stops the errands from then, and gives their folders."""
     from .errand_runner import RUN, STATUS, STEPS, STOP, chat, is_check, read_json
-    from .errand_runner.runner import PROFILE, firefox_has
 
     root = store.root / "errands"
     mine = []
@@ -209,10 +230,20 @@ def _errands(store: Store, report: Report) -> None:
             raise FilingError("an errand is still stopping, so nothing was forgotten yet. Send it again in a minute.")
         time.sleep(0.5)
     report.errands = sum(not is_check(read_json(f / RUN, {}) or {}) for f in mine)
-    for folder in mine:
+    return mine
+
+
+def _delete(folders: list[Path]) -> None:
+    for folder in folders:
         shutil.rmtree(folder)
+
+
+def _browser() -> None:
+    """Clears where the errands' browser went and what it typed; not the sign-ins."""
+    from .errand_runner.runner import PROFILE, firefox_has
+
     profile = config_dir() / PROFILE
-    if mine and profile.is_dir() and not firefox_has(profile):  # where it went and what it typed; not the sign-ins
+    if profile.is_dir() and not firefox_has(profile):
         for name in ("places.sqlite", "favicons.sqlite", "formhistory.sqlite"):
             for path in profile.glob(name + "*"):
                 path.unlink(missing_ok=True)
@@ -301,8 +332,7 @@ def _base(store: Store, start: datetime) -> str:
 
 
 def _show(store: Store, base: str, path: str) -> bytes:
-    return subprocess.run(["git", *GIT_PLAIN, "cat-file", "blob", f"{base}:{path}"], cwd=store.root, check=True,
-                          capture_output=True).stdout
+    return store._git("cat-file", "blob", f"{base}:{path}", raw=True).stdout
 
 
 def _write(store: Store, path: str, data: bytes) -> None:
@@ -324,9 +354,43 @@ def before(old: str, new: str) -> str:
 
 
 def _files(store: Store, report: Report) -> list[date]:
-    """Takes the stretch out of the data folder and its history. Returns the days whose journal page went and has
-    to be written again."""
-    start, base = report.start, _base(store, report.start)
+    """Takes the stretch out of the data folder. Returns the days whose journal page went and has to be written again.
+    When that fails halfway, everything in the folder is put back as it was."""
+    base = _base(store, report.start)
+    at = [""]  # the file it is busy with
+    try:
+        store.commit("Kept what changed by hand")  # so the history has all of it, should this fail or be cut off
+    except subprocess.CalledProcessError as exc:
+        raise FilingError(f"git couldn't note how the data folder is now, so nothing was forgotten: "
+                          f"{exc.stderr.strip()[-200:]}") from exc
+    try:
+        return _take_out(store, report, base, at)
+    except BaseException as exc:
+        try:
+            _put_back(store, base)
+        except (OSError, subprocess.CalledProcessError):
+            raise FilingError(f"that stopped halfway at {_readable(at[0]) or 'the start'}, and I couldn't put the data "
+                              "folder back. Nothing is lost, as its history still has everything. Run "
+                              f"`git -C {store.root} reset --hard` on the computer, then send it again") from exc
+        if not isinstance(exc, Exception):
+            raise
+        what = f"{_readable(at[0])} couldn't be done" if at[0] else "it couldn't be done"
+        raise FilingError(f"{what} ({type(exc).__name__}: {exc}), so nothing was forgotten: everything is as it was. Send "
+                          "it again for a slightly longer time, and if it stops there again, look at that file on the "
+                          "computer") from exc
+
+
+def _put_back(store: Store, base: str) -> None:
+    """The folder as in its last commit. Only what differs is written, so the other files keep the time they changed."""
+    store._git("read-tree", "-m", "HEAD")
+    store._git("checkout-index", "-q", "-a", "-f")
+    old = store._git("diff", "--name-only", "--no-renames", "--diff-filter=D", "-z", base, "HEAD").stdout
+    for path in filter(None, old.split("\0")):  # what had come back already
+        (store.root / path).unlink(missing_ok=True)
+
+
+def _take_out(store: Store, report: Report, base: str, at: list[str]) -> list[date]:
+    start = report.start
     store._git("add", "-A")
     out = store._git("diff", "--cached", "--raw", "--no-renames", "--no-abbrev", "-z", base).stdout.split("\0")
     changes = [(meta.split()[4], meta.split()[2], meta.split()[3], path) for meta, path in zip(out[::2], out[1::2])]
@@ -336,7 +400,7 @@ def _files(store: Store, report: Report) -> list[date]:
     pages: list[date] = []
     back: list[tuple[str, bytes]] = []
     for status, old, new, path in changes:
-        file = store.root / path
+        at[0], file = path, store.root / path
         if path in KEEP or path.startswith(".claude/"):
             continue
         if status == "D":
@@ -386,6 +450,7 @@ def _files(store: Store, report: Report) -> list[date]:
             except UnicodeDecodeError:
                 kept = was
             _write(store, path, kept)
+    at[0] = ""
     for path, data in back:  # after the deletions: the place it moved to is free again
         if not (store.root / path).exists():
             _write(store, path, data)
@@ -461,14 +526,18 @@ def _trim_session(row: dict, start: datetime) -> bool:
 
 
 def _history(store: Store, base: str) -> None:
-    """One commit on top of `base` with the folder as it is now; everything after `base` is then deleted for good."""
-    git = store.root / ".git"
+    """One commit on top of `base` with the folder as it is now, in place of everything after `base`."""
     store._git("add", "-A")
     tree = store._git("write-tree").stdout.strip()
     head = base
     if tree != store._git("rev-parse", f"{base}^{{tree}}").stdout.strip():
         head = store._git(*GIT_ID, "commit-tree", tree, "-p", base, "-m", "Forgot a stretch of time").stdout.strip()
     store._git("update-ref", "HEAD", head)
+
+
+def _prune(store: Store) -> None:
+    """Deletes for good what is no longer in the history."""
+    git = store.root / ".git"
     for name in ("ORIG_HEAD", "FETCH_HEAD", "COMMIT_EDITMSG"):
         (git / name).unlink(missing_ok=True)
     store._git("reflog", "expire", "--expire=now", "--expire-unreachable=now", "--all")
@@ -534,15 +603,19 @@ def _index(store: Store) -> None:
 
     if not (store.root / DB_NAME).exists():
         return
-    index = Index(store.root, get_embedder())
     try:
-        index.update()
-        index.db.execute("INSERT INTO docs(docs) VALUES ('optimize')")  # deleted words stay in it until then
-        index.db.commit()
-        index.db.execute("VACUUM")
-        index.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-    finally:
-        index.close()
+        index = Index(store.root, get_embedder())
+        try:
+            index.update()
+            index.db.execute("INSERT INTO docs(docs) VALUES ('optimize')")  # deleted words stay in it until then
+            index.db.commit()
+            index.db.execute("VACUUM")
+            index.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        finally:
+            index.close()
+    except Exception:  # noqa: BLE001 - it can always be made again, so it goes whole rather than keep what was forgotten
+        for path in store.root.glob(DB_NAME + "*"):
+            path.unlink(missing_ok=True)
 
 
 def _backups(store: Store, cfg: Config, report: Report) -> None:
