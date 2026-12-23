@@ -14,6 +14,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from . import embed
+from .redact import redact, text_of
 from .store import _readable, read_front_matter
 
 log = logging.getLogger(__name__)
@@ -23,6 +24,7 @@ SMALL_WORDS = set("a an and are at been by did do does for from had has have how
 SENSES_INDEXED = {"browser", "shell", "claude", "git", "files", "calendar", "plex", "photos"}
 SKIP_FILES = {"AGENTS.md", "rules.md", "mail_rules.md", "CLAUDE.md"}  # instructions for Claude, not things you filed
 DB_NAME = ".index.db"
+READ = "2"  # how a file is read into the index. Another number, and the files are read again, once
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY, mtime REAL, kind TEXT, day TEXT, title TEXT);
 CREATE VIRTUAL TABLE IF NOT EXISTS docs USING fts5(path UNINDEXED, title, body,
@@ -60,6 +62,12 @@ class Index:
         self.embedder = embedder
         self._matrix = None  # (paths, chunk texts, vectors), loaded on the first meaning search
         self.db = open_cache(self.root / DB_NAME, SCHEMA)
+        read = self.db.execute("SELECT value FROM meta WHERE key = 'read'").fetchone()
+        if read is None or read[0] != READ:  # the day records had their secrets taken out before they were written
+            for table in ("files", "docs", "vectors"):
+                self.db.execute(f"DELETE FROM {table} WHERE path NOT LIKE 'senses/%' AND path NOT LIKE 'mail/%'")
+            self.db.execute("INSERT OR REPLACE INTO meta VALUES ('read', ?)", (READ,))
+            self.db.commit()
         if embedder is not None:
             model = self.db.execute("SELECT value FROM meta WHERE key = 'model'").fetchone()
             if model is None or model[0] != embedder.model_name:  # another model's vectors can't be compared
@@ -195,11 +203,15 @@ class Index:
                 yield path
 
     def _add(self, rel: str, mtime: float) -> None:
-        self._drop(rel)
+        records = rel.startswith(("senses/", "mail/")) and rel.endswith(".jsonl")
         try:
-            text = (self.root / rel).read_text(encoding="utf-8", errors="replace")
+            data = (self.root / rel).read_bytes()
         except OSError:
+            self._drop(rel)
             return
+        # a file the owner sent is kept as it was, and what is found here goes to Claude
+        text = data.decode("utf-8", "replace") if records else redact(text_of(data) or "")
+        self._drop(rel)
         if rel.startswith("mail/"):
             fields, body = _mail_text(rel, text)
         elif rel.endswith(".jsonl"):
@@ -208,7 +220,7 @@ class Index:
             fields, body = read_front_matter(text)
         parts = rel.split("/")
         kind = parts[0] if len(parts) > 1 else "root"  # the top folder: inbox, receipts, people...
-        title = str(fields.get("title") or fields.get("merchant") or _heading(body) or Path(rel).stem)
+        title = str(fields.get("title") or fields.get("merchant") or _heading(body) or redact(Path(rel).stem))
         day = _day(fields, rel, mtime)
         self.db.execute("INSERT INTO files(path, mtime, kind, day, title) VALUES (?, ?, ?, ?, ?)",
                         (rel, mtime, kind, day, title))

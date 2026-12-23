@@ -133,6 +133,8 @@ or in the next morning's brief, and `reopen_reminder` undoes it.
 
 - **The inbox is never rewritten.** Every filed note links back to its original, so black-box can reorganise
   everything later when its filing scheme changes.
+- **What was sent as a file stays as it was sent,** a password in it too. The index leaves secrets out of what it takes from
+  any file (`Index._add`), so `search` and `day` don't show them. Titles and notes are redacted before they are written.
 - **Plain Markdown with front matter.** You can open the folder in Obsidian and browse it without black-box.
 - **Each filing is a git commit.** "Undo that" is a revert, and nothing is ever lost. Your own git settings (an ignore file,
   signing, hooks) don't count in the data folder: every git command there goes through `Store._git`, which sets them aside.

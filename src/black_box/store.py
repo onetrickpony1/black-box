@@ -307,6 +307,7 @@ class Store:
             raise FilingError(f"kind must be one of {', '.join(NOTE_KINDS)}, not {kind!r}")
         if not title.strip() or not body.strip():
             raise FilingError("a note needs a title and a body")
+        title = redact(title)
         day = parse_date(when)
         target = self.note(kind, title)
         section = f"## {day.isoformat()}\n\n{redact(body.strip())}\n" + _links(links)
@@ -416,6 +417,8 @@ class Store:
         kind, _, title = about.partition("/")
         if about and (kind not in NOTE_KINDS or not title.strip()):
             raise FilingError(f"about must look like people/NAME (one of {', '.join(NOTE_KINDS)})")
+        title = redact(title)
+        about = f"{kind}/{title}" if about else ""
         fact = redact(fact.strip())
         line = f"- {day.isoformat()}: {fact}" + (f" ([[{about}]])" if about else "") + "\n"
         facts = self.root / "facts.md"
@@ -432,6 +435,7 @@ class Store:
     @_atomic
     def refile(self, path: str, kind: str, title: str = "") -> Filed:
         """Move a note to another kind (notes → things), or a document to another docs kind, optionally renamed."""
+        title = redact(title)
         source = self._filed(path)
         top = source.relative_to(self.root).parts[0]
         if top == "receipts":

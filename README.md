@@ -107,9 +107,11 @@ phone and every other setting are in [docs/CONFIGURATION.md](docs/CONFIGURATION.
 ### What goes to Claude
 
 What black-box reads goes to Claude when it writes a journal page, the profile or an answer. Secrets are removed
-first, but everything else (page titles, commands, document text) is sent. The start of each email that isn't a
-newsletter goes to Claude to be sorted, with links, one-time codes and secrets taken out first. An email about a
-purchase or an unpaid bill is read whole, with its PDFs. An errand's screenshots go to Claude too.
+first, but everything else (page titles, commands, document text) is sent. A file you send is kept as it is, with any
+password in it. Search leaves that password out, but Claude can open the file itself when you ask about it. The start
+of each email that isn't a newsletter goes to Claude to be sorted, with links, one-time codes and secrets taken out
+first. An email about a purchase or an unpaid bill is read whole, with its PDFs. An errand's screenshots go to Claude
+too.
 
 ### What to know first
 

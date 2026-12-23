@@ -519,6 +519,33 @@ def _auth(m: re.Match) -> str:
     return f"{m.group(1)}{MARK}"
 
 
+def text_of(data: bytes) -> str | None:
+    """A file's content as text with plain line ends, whatever its name says: UTF-8, what Windows writes (UTF-16), or an old
+    one-byte encoding. None when it isn't text."""
+    text = _decoded(data)
+    return text if text is None else text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _decoded(data: bytes) -> str | None:
+    if data.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
+        return data.decode("utf-32", "replace")
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16", "replace")
+    start = data[:4096]
+    if start.count(0) * 4 >= len(start) > 1:  # UTF-16 without its mark: every other byte of plain letters is a zero
+        text = data.decode("utf-16-le" if start[1::2].count(0) >= start[::2].count(0) else "utf-16-be", "replace")
+        begin = text[:2048]
+        return text if sum(ch.isprintable() or ch.isspace() for ch in begin) >= 0.95 * len(begin) else None
+    if 0 in start:
+        return None
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        pass
+    odd = sum(b < 32 and b not in b"\t\n\r\f\x1b" for b in start)
+    return None if odd * 50 > len(start) else data.decode("cp1252", "replace")
+
+
 def redact(text: str) -> str:
     if not text:
         return text

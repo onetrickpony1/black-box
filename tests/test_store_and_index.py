@@ -173,6 +173,17 @@ def test_notes_grow_by_day_and_facts_can_go_in_a_note_too(box):
     assert "Her birthday" not in (box.root / "facts.md").read_text().split("3 March.")[-1]
 
 
+def test_a_password_in_a_title_is_not_written(box):
+    made = box.file_note("notes", "Shed, pin: 4821", "The green one.")
+    box.file_note("things", "Router", "In the hall.")
+    moved = box.refile("things/router.md", "notes", "Router password: blue-Goat-77")
+    box.remember("It has two aerials.", about="notes/Modem password: blue-Goat-77")
+    assert made.path == "notes/shed-pin-redacted.md" and moved.path == "notes/router-password-redacted.md"
+    everything = "".join(p.name + p.read_text() for p in box.root.rglob("*.md")) + "\n".join(log(box))
+    assert "goat" not in everything.casefold() and "4821" not in everything
+    assert "It has two aerials" in (box.root / "notes/modem-password-redacted.md").read_text()
+
+
 def test_slugs_keep_maltese_letters():
     assert slug("Ħal Qormi – il-Ħobż") == "ħal-qormi-il-ħobż"
     assert slug("!!!") == "untitled"
