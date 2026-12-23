@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta
 
 import pytest
 
-from black_box import calendar, errands, offers, suggestions, travel, trips
+from black_box import calendar, errands, offers, suggestions, there_and_back, travel, trips
 from black_box.store import FilingError, Store
 from tests_mail import mail, parcel
 
@@ -134,6 +134,82 @@ def test_flights_in_the_mail_make_a_trip_too_and_a_new_one_is_looked_at_straight
     assert [s["place"] for s in trips.spans(store.root, NOW)] == ["Malta"]
     assert trips.due(store.root, NOW + timedelta(minutes=5))
     assert not trips.due(store.root, NOW.replace(hour=3))  # never in the night
+
+
+# stays
+
+PARIS = {"kind": "stay", "place": "Hotel Example", "city": "Paris", "tz": "Europe/Paris", "from": "2027-01-10",
+         "to": "2027-01-14", "booking_ref": "HX1"}
+LISBON = {**PARIS, "place": "Example Suites", "city": "Lisbon", "tz": "Europe/Lisbon", "from": "2027-01-14",
+          "to": "2027-01-20", "booking_ref": "HX2"}
+WINTER = datetime(2027, 1, 6, 12, 0)
+
+
+def in_calendar(stay, end):
+    return {"kind": "stay", "title": f"Trip {stay['city']}", "calendar": "Me", "start": stay["from"], "end": end,
+            "place": stay["city"], "tz": stay["tz"]}
+
+
+def fly(code, to, tz, departs, arrives, from_tz):
+    return {"kind": "flight", "flight": code, "from": "", "to": to, "departs": departs, "arrives": arrives, "to_tz": tz,
+            "from_tz": from_tz, "booking_ref": "FL1", "checkin_opens": ""}
+
+
+def places(store, now=WINTER):
+    return [(s["place"], f"{s['from']:%d %H:%M}", f"{s['back']:%d %H:%M}") for s in trips.spans(store.root, now)]
+
+
+@pytest.mark.parametrize("mailed, noted", [
+    ([PARIS, LISBON], []), ([LISBON, PARIS], []), ([], [in_calendar(PARIS, "2027-01-14"), in_calendar(LISBON, "2027-01-20")]),
+    ([LISBON], [in_calendar(PARIS, "2027-01-14")]), ([PARIS], [in_calendar(LISBON, "2027-01-20")]),
+    ([PARIS, LISBON], [in_calendar(PARIS, "2027-01-14"), in_calendar(LISBON, "2027-01-20")])])
+def test_two_stays_one_after_the_other_are_one_trip(store, cal, mailed, noted):
+    cal.trips = noted  # the last day of an all-day event is a day they are there
+    mail(store, mailed, at=NOW)
+    look(store, WINTER)
+    first, second = places(store)
+    assert first == ("Paris", "10 00:00", "14 00:00") and second[:2] == ("Lisbon", "14 00:00")
+    assert second[2] in ("20 00:00", "21 00:00")
+    [trip] = there_and_back.journeys(store.root, WINTER)
+    assert trip["places"] == ["Paris", "Lisbon"] and there_and_back._dates(trip) == "Sun 10 to Wed 20 Jan"
+    assert trips.on(store.root, date(2027, 1, 17), WINTER)["place"] == "Lisbon"
+
+
+def test_between_two_hotels_nobody_is_welcomed_home(store):
+    mail(store, [PARIS, LISBON], at=NOW)
+    sent = []
+    for day, hour in ((7, 12), (14, 18), (14, 20), (20, 17), (20, 18)):
+        there_and_back.tick(store, datetime(2027, 1, day, hour), lambda t: sent.append(t) or True)
+    assert sent == ["🧳 Paris and Lisbon, Sun 10 to Wed 20 Jan. Nothing falls due while you're away.",
+                    "🏠 Home again? Nothing waiting. Tell me if you're still away."]
+
+
+def test_the_same_stay_told_twice_counts_once_and_one_that_goes_on_longer_is_kept(store, cal):
+    cal.trips = [in_calendar(PARIS, "2027-01-14")]
+    mail(store, [PARIS, {**PARIS, "place": "Hostel Example", "to": "2027-01-15"}], at=NOW)
+    look(store, WINTER)
+    assert places(store) == [("Paris", "10 00:00", "15 00:00")]
+    mail(store, [{**LISBON, "from": "2027-01-12"}], at=NOW)  # two bookings that overlap: away until the end of both
+    assert places(store) == [("Paris", "10 00:00", "15 00:00"), ("Lisbon", "15 00:00", "20 00:00")]
+
+
+def test_a_stay_where_a_flight_goes_is_that_flights(store):
+    mail(store, [fly("XX1", "Paris", "Europe/Paris", "2027-01-10T11:00", "2027-01-10T12:30", "Europe/Amsterdam"),
+                 fly("XX2", "Lisbon", "Europe/Lisbon", "2027-01-14T08:00", "2027-01-14T09:40", "Europe/Paris"),
+                 fly("XX3", "Amsterdam", "Europe/Amsterdam", "2027-01-20T14:00", "2027-01-20T18:00", "Europe/Lisbon"),
+                 PARIS, LISBON], at=NOW)
+    assert places(store) == [("Paris", "10 12:30", "14 10:40"), ("Lisbon", "14 10:40", "20 18:00")]
+
+
+def test_a_stay_by_train_before_or_after_a_flight_counts_on_the_day_they_go_on(store):
+    lisbon = [fly("XX2", "Lisbon", "Europe/Lisbon", "2027-01-14T08:00", "2027-01-14T09:40", "Europe/Paris"),
+              fly("XX3", "Amsterdam", "Europe/Amsterdam", "2027-01-20T14:00", "2027-01-20T18:00", "Europe/Lisbon")]
+    brussels = {**PARIS, "place": "Example Inn", "city": "Brussels", "tz": "Europe/Brussels", "from": "2027-01-20",
+                "to": "2027-01-22"}
+    mail(store, [PARIS, *lisbon, brussels], at=NOW)
+    assert places(store) == [("Paris", "10 00:00", "14 10:40"), ("Lisbon", "14 10:40", "20 18:00"),
+                             ("Brussels", "20 18:00", "22 00:00")]
+    assert [t["places"] for t in there_and_back.journeys(store.root, WINTER)] == [["Paris", "Lisbon"], ["Brussels"]]
 
 
 # parcels

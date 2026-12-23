@@ -179,7 +179,8 @@ def _write(state: dict) -> None:
 
 def spans(root: Path, now: datetime | None = None) -> list[dict]:
     """Each stretch away from home, soonest first: {"place", "tz", "from", "to" (when they leave, None if not known),
-    "back" (when they land again), "why", and "leaves" (when the journey there begins) where that is known}. Times are the computer's local time."""
+    "back" (when they land again), "why", and "leaves" (when the journey there begins) and "home" (whether they land there)
+    where that is known}. Times are the computer's local time."""
     now = now or datetime.now()
     home = travel.zone_name(travel.pc_zone())
     legs: list[dict] = []
@@ -189,7 +190,7 @@ def spans(root: Path, now: datetime | None = None) -> list[dict]:
         if start is None or not t.get("tz"):
             continue
         row = {"place": str(t.get("place")), "tz": t["tz"], "from": start, "to": max(end or start, start),
-               "why": f"calendar: {t.get('title')}"}
+               "last": max(_moment(t.get("end")) or start, start).date(), "why": f"calendar: {t.get('title')}"}
         (stays if t.get("kind") == "stay" else legs).append(row)
     flights, booked = travel.bookings(root, now)
     for f in flights:
@@ -203,7 +204,7 @@ def spans(root: Path, now: datetime | None = None) -> list[dict]:
     for s in booked:
         start, end = _moment(s["from"]), _moment(s["to"])
         if s["tz"] and start and end and end > start:
-            stays.append({"place": s["city"] or s["place"], "tz": s["tz"], "from": start, "to": end,
+            stays.append({"place": s["city"] or s["place"], "tz": s["tz"], "from": start, "to": end, "last": end.date(),
                           "why": f"stay at {s['place']}"})
     legs.sort(key=lambda leg: leg["to"])
     out: list[dict] = []
@@ -215,12 +216,46 @@ def spans(root: Path, now: datetime | None = None) -> list[dict]:
         if onward and onward["from"] - leg["to"] < SHORTEST:
             continue
         out.append({"place": leg["place"], "tz": leg["tz"], "leaves": leg["from"], "from": leg["to"], "to": onward and onward["from"],
-                    "back": onward and onward["to"], "why": leg["why"]})
-    for s in stays:
-        if s["tz"] != home and not any(o["from"].date() <= s["to"].date() and s["from"] <= _until(o) for o in out):
-            out.append({**s, "back": s["to"]})
+                    "back": onward and onward["to"], "home": bool(onward) and onward["tz"] == home, "why": leg["why"]})
+    out += _between([s for s in stays if s["tz"] != home], out)
     out = _said(root, out, now, home)
     return sorted(out, key=lambda o: o["from"])
+
+
+def _between(stays: list[dict], flown: list[dict]) -> list[dict]:
+    """The stays that the journeys (flown) don't tell of already. One stay may begin on the day the one before it ends, as
+    may one before or after a stretch between flights: that day they move on. last is the day they leave: a stay known by
+    its days alone ends on paper at the midnight that day begins (from the mail) or ends (from the calendar)."""
+    out: list[dict] = []
+    for s in sorted(stays, key=lambda s: s["from"]):
+        s = {**s, "back": s["to"]}
+        if _flown(s, flown):
+            continue
+        for o in out:
+            if o["from"] < s["from"] and s["from"].date() == o["last"]:  # on to the next one that day
+                o["to"], o["back"] = min(o["to"], s["from"]), s["from"]
+            elif s["from"] < o["to"]:
+                if s["tz"] == o["tz"] and s["to"] - o["to"] <= timedelta(days=1):
+                    s["to"] = s["from"]  # the same stay told twice
+                s["from"] = max(s["from"], o["to"])
+        if s["to"] > s["from"]:
+            out.append(s)
+    return [{k: v for k, v in s.items() if k != "last"} for s in out]
+
+
+def _flown(s: dict, flown: list[dict]) -> bool:
+    """Whether the journeys know of this stay. One elsewhere that only shares the day they fly on is cut to fit."""
+    for o in flown:
+        until, leaves = _until(o), o["leaves"]
+        if leaves.date() > s["last"] or s["from"] > until:
+            continue
+        if s["tz"] != o["tz"] and o["from"].date() < s["from"].date() == until.date():
+            s["from"] = until
+        elif s["tz"] != o["tz"] and s["from"].date() < leaves.date() == s["last"]:
+            s["to"], s["back"] = leaves, o["from"]
+        else:
+            return True
+    return False
 
 
 def _until(span: dict) -> datetime:

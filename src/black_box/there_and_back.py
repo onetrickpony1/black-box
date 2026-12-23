@@ -86,7 +86,8 @@ def journeys(root, now: datetime) -> list[dict]:
     out: list[dict] = []
     for s in trips.spans(root, now):
         last = out[-1] if out else None
-        if last and last["back"] and abs(s["from"] - last["back"]) <= timedelta(hours=1):  # straight on to the next place
+        if last and last["back"] and abs(s["from"] - last["back"]) <= timedelta(hours=1) \
+                and not last["spans"][-1].get("home"):  # straight on to the next place
             last["places"] += [s["place"]] if s["place"] not in last["places"] else []
             last["spans"].append(s)
             last.update(back=s["back"] and max(s["back"], last["back"]), why=s["why"])
