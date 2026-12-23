@@ -23,6 +23,7 @@ from .config import Config, config_dir
 from .store import FilingError
 
 CACHE_SECONDS = 15 * 60
+AROUND = timedelta(days=2)  # read on each side of the days asked about: two zones are up to 26 hours apart
 log = logging.getLogger(__name__)
 
 
@@ -234,7 +235,8 @@ def _events(cfg: Config, start: date, end: date, strict: bool, wait: float = 30)
             continue
         try:
             cal = icalendar.Calendar.from_ical(raw)
-            items = recurring_ical_events.of(cal).between(start, end + timedelta(days=1))
+            # the library takes days by each event's own zone, which can be over a day away from the computer's
+            items = recurring_ical_events.of(cal).between(start - AROUND, end + AROUND + timedelta(days=1))
         except Exception as exc:  # noqa: BLE001 - one broken calendar must not hide the others
             log.warning("a calendar couldn't be read: %s", type(exc).__name__)  # never the address: it is secret
             continue
@@ -246,11 +248,13 @@ def _events(cfg: Config, start: date, end: date, strict: bool, wait: float = 30)
             if not all_day:
                 begin = _local(begin)
                 finish = _local(finish)
-            found.append({"start": begin.isoformat(timespec="minutes") if not all_day else begin.isoformat(),
-                          "end": finish.isoformat(timespec="minutes") if not all_day else finish.isoformat(),
-                          "all_day": all_day, "title": str(ev.get("SUMMARY") or "(no title)"),
-                          "where": str(ev.get("LOCATION") or ""), "calendar": name,
-                          "description": str(ev.get("DESCRIPTION") or "")[:500]})
+            event = {"start": begin.isoformat(timespec="minutes") if not all_day else begin.isoformat(),
+                     "end": finish.isoformat(timespec="minutes") if not all_day else finish.isoformat(),
+                     "all_day": all_day, "title": str(ev.get("SUMMARY") or "(no title)"),
+                     "where": str(ev.get("LOCATION") or ""), "calendar": name,
+                     "description": str(ev.get("DESCRIPTION") or "")[:500]}
+            if _overlaps(event, start, end):
+                found.append(event)
     return sorted(found, key=lambda e: (e["start"][:10], not e["all_day"], e["start"]))
 
 

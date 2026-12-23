@@ -1,7 +1,10 @@
 """Calendar events (recurring ones too) reach the brief and the journal, and Plex history reaches the journal."""
 
 import json
+import time
 from datetime import UTC, date, datetime
+
+import pytest
 
 from black_box import brief, calendar
 from black_box.config import Config, config_dir
@@ -45,6 +48,67 @@ def test_recurring_and_all_day_events_are_listed(tmp_path, monkeypatch):
     assert [calendar.describe(e) for e in day] == ["all day Elena's birthday",
                                                     "09:00-11:00 Beekeeping lecture (Room 2)"]
     assert len(calendar.events(cfg, date(2026, 12, 1), date(2026, 12, 31))) == 6  # 5 Tuesdays and the birthday
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """Sets the computer's own zone."""
+    def in_zone(name):
+        monkeypatch.setenv("TZ", name)
+        time.tzset()
+
+    yield in_zone
+    monkeypatch.undo()
+    time.tzset()
+
+
+def ics(*events):
+    """An iCal file with these events, each a list of its lines."""
+    return "\r\n".join(["BEGIN:VCALENDAR", "VERSION:2.0", *(
+        line for n, e in enumerate(events) for line in ("BEGIN:VEVENT", f"UID:e{n}", *e, "END:VEVENT")),
+        "END:VCALENDAR", ""]).encode()
+
+
+def on(day, *events, until=None):
+    """What an iCal address with these events gives for a day."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(calendar, "_fetch", lambda url, wait=30: ics(*events))
+        return [(e["title"], e["start"]) for e in calendar.events(Config(calendar_ics=["x"]), day, until or day)]
+
+
+@pytest.mark.parametrize("zone, starts, ends, local", [
+    ("America/New_York", "20261216T013000Z", "20261216T030000Z", "2026-12-15T20:30"),
+    ("Europe/Rome", "20261214T233000Z", "20261215T003000Z", "2026-12-15T00:30"),
+    ("Asia/Tokyo", "20261214T233000Z", "20261215T003000Z", "2026-12-15T08:30"),
+    ("Pacific/Pago_Pago", "20261216T103000Z", "20261216T105000Z", "2026-12-15T23:30"),
+    ("Pacific/Kiritimati", "20261214T101500Z", "20261214T110000Z", "2026-12-15T00:15")])
+def test_an_ical_event_near_midnight_is_on_the_computers_day(clock, zone, starts, ends, local):
+    clock(zone)
+    choir = [f"DTSTART:{starts}", f"DTEND:{ends}", "SUMMARY:Choir"]
+    assert on(date(2026, 12, 15), choir) == [("Choir", local)]
+    assert on(date(2026, 12, 14), choir) == on(date(2026, 12, 16), choir) == []
+
+
+def test_a_repeating_ical_event_in_another_zone_is_on_the_computers_day_across_summer_time(clock):
+    clock("Pacific/Pago_Pago")  # 24 hours behind Auckland, 23 once that goes back an hour on 4 April 2027
+    call = ["DTSTART;TZID=Pacific/Auckland:20270326T003000", "DTEND;TZID=Pacific/Auckland:20270326T010000",
+            "RRULE:FREQ=WEEKLY;COUNT=4", "SUMMARY:Call"]
+    assert on(date(2027, 3, 24), call, until=date(2027, 4, 30)) == [
+        ("Call", f"2027-{day}") for day in ("03-25T00:30", "04-01T00:30", "04-08T01:30", "04-15T01:30")]
+    assert on(date(2027, 3, 25), call) == [("Call", "2027-03-25T00:30")] and on(date(2027, 3, 26), call) == []
+
+
+def test_ical_events_that_start_or_end_at_midnight_are_on_one_day(clock):
+    clock("America/New_York")
+    late = ["DTSTART:20261215T030000Z", "DTEND:20261215T050000Z", "SUMMARY:Late show"]  # 22:00 to midnight
+    first = ["DTSTART:20261215T050000Z", "DTEND:20261215T060000Z", "SUMMARY:Night bus"]  # midnight to 01:00
+    whole = ["DTSTART;VALUE=DATE:20261215", "DTEND;VALUE=DATE:20261216", "SUMMARY:Harvest day"]
+    floating = ["DTSTART:20261215T233000", "DTEND:20261216T003000", "SUMMARY:Stargazing"]
+    events = (late, first, whole, floating)
+    assert on(date(2026, 12, 14), *events) == [("Late show", "2026-12-14T22:00")]
+    assert on(date(2026, 12, 15), *events) == [("Harvest day", "2026-12-15"), ("Night bus", "2026-12-15T00:00"),
+                                               ("Stargazing", "2026-12-15T23:30")]
+    assert on(date(2026, 12, 16), *events) == [("Stargazing", "2026-12-15T23:30")]  # until 00:30
 
 
 def test_the_brief_puts_the_calendar_with_reminders(tmp_path, monkeypatch):
