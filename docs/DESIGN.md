@@ -411,7 +411,7 @@ and the receipts ledger.
 - **`parcels.json`.** One entry per tracking number. An email without one (the shop's order confirmation) is
   matched to a parcel by its item, so the order and the carrier's emails are one parcel. The newest email wins; an
   older one read late only fills in what is missing. The shop is the sender, unless the carrier sent it. A parcel
-  is told about once per change: out for delivery (only on the day), delayed (again if the expected day changes),
+  is told about once per change: out for delivery (only on the day, and again when it goes out on a later one), delayed (again if the expected day changes),
   at customs, failed, going to a pick-up point, ready to collect, delivered. A tracking number is also read from the
   subject, and the shop's and the carrier's emails about one event, minutes apart, become one parcel. News waits 10
   minutes and goes out as one message per round, between 09:00 and 22:00. A failed delivery waits 30 minutes before a

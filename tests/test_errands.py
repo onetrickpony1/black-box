@@ -55,6 +55,37 @@ def test_a_parcel_is_told_once_when_out_for_delivery_and_once_when_delivered(sto
     assert "Kept up to date: parcels" in log
 
 
+@pytest.mark.parametrize("missed", [True, False])
+def test_a_second_day_out_for_delivery_is_told_and_a_second_email_that_day_isnt(store, missed):
+    mail(store, [parcel("out_for_delivery", item="Kettle")], at=NOW, sender="DHL")
+    assert run(store) == ["📦 Out for delivery today: Kettle."]
+    if missed:
+        evening = NOW + timedelta(hours=8)
+        mail(store, [parcel("failed", item="Kettle")], at=evening, sender="DHL")
+        [text] = run(store, evening + timedelta(minutes=31))
+        assert text.startswith("📦 Missed delivery: Kettle")
+    again = NOW + timedelta(days=2)
+    mail(store, [parcel("out_for_delivery", item="Kettle")], at=again, sender="DHL")
+    assert run(store, again) == ["📦 Out for delivery today: Kettle."]
+    mail(store, [parcel("out_for_delivery", item="Kettle")], at=again + timedelta(hours=1), sender="DHL")
+    assert run(store, again + timedelta(hours=1)) == []
+    mail(store, [parcel("delivered", item="Kettle")], at=again + timedelta(hours=3), sender="DHL")
+    assert run(store, again + timedelta(hours=3)) == ["📦 Delivered: Kettle."]
+
+
+def test_a_parcel_told_by_an_older_version_is_read_the_same(store):
+    mail(store, [parcel("out_for_delivery", item="Kettle")], at=NOW, sender="DHL")
+    errands.check(store, NOW, lambda t: False)
+    path = store.root / "parcels.json"
+    state = json.loads(path.read_text())
+    [p] = state["parcels"]
+    p["tell"] = {"out_for_delivery": next(iter(p["tell"].values()))}  # as it was queued before the day was in the key
+    path.write_text(json.dumps(state))
+    assert run(store, NOW + timedelta(minutes=20)) == ["📦 Out for delivery today: Kettle."]
+    mail(store, [parcel("out_for_delivery", item="Kettle")], at=NOW + timedelta(hours=1), sender="DHL")
+    assert run(store, NOW + timedelta(hours=2)) == []
+
+
 def test_the_order_email_and_the_carriers_email_are_one_parcel(store):
     mail(store, [parcel("ordered", tracking="", item="Desk lamp", carrier="")], at=NOW - timedelta(days=2),
          sender="IKEA")

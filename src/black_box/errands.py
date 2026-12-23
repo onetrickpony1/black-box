@@ -397,9 +397,11 @@ def _merge_parcel(parcels: list[dict], fact: dict, record: dict, now: datetime) 
     parcel["updated"] = at
     if _fresh(record, now):
         parcel["live"] = True  # news, not found in old mail
+    was = parcel.get("status")
+    # a second try, whether or not an email said that the first one failed
+    another_day = status == was == "out_for_delivery" and (parcel.get("news") or {}).get(status, at)[:10] != at[:10]
     if status:
         parcel.setdefault("news", {})[_event(status)] = at
-    was = parcel.get("status")
     if not tracking and (was in ("to_pickup", "ready") and status not in ("", "delivered")
                          or status == "failed" == was):
         _join(parcels, parcel, status, at)
@@ -410,7 +412,7 @@ def _merge_parcel(parcels: list[dict], fact: dict, record: dict, now: datetime) 
         parcel["window"] = _text(fact.get("window"), 20)
         parcel["pickup"] = _text(fact.get("pickup"), 120)
         parcel["collect_by"] = str(_day(fact.get("collect_by")) or "")
-    if status and status != was or status == "failed":
+    if status and status != was or status == "failed" or another_day:
         parcel["status"] = status
         if status == "delivered":
             parcel["delivered"] = at[:10]
@@ -421,7 +423,8 @@ def _merge_parcel(parcels: list[dict], fact: dict, record: dict, now: datetime) 
         if status in TOLD and _fresh(record, now) and not (status == "delivered" and was == "ready") \
                 and not (status in ("delayed", "customs") and mail.told_as_mail(record)) \
                 and (status != "out_for_delivery" or at[:10] == now.date().isoformat()):
-            key = status + (f":{parcel['eta'] or at[:10]}" if status in PROBLEMS else "")
+            day = at[:10] if status == "out_for_delivery" else parcel["eta"] or at[:10] if status in PROBLEMS else ""
+            key = status + (f":{day}" if day else "")
             if _queue(parcel, key, parcel_message(parcel), now, "redelivery" if status == "failed" else ""):
                 parcel["tell"][key]["news"] = at
     if status:
@@ -1344,9 +1347,10 @@ def _outbox(store: Store, now: datetime, here: datetime) -> tuple[list[dict], li
             covers = (PARCELS, p["id"], key)
             if now - datetime.fromisoformat(tell["at"]) > TELL_FOR:
                 continue
-            if key == "out_for_delivery" and p.get("updated", "")[:10] < now.date().isoformat():
+            out_today = key.partition(":")[0] == "out_for_delivery"  # with no day in it when queued by an older version
+            if out_today and p.get("updated", "")[:10] < now.date().isoformat():
                 continue  # it was for yesterday: "today" would be wrong by now
-            today = key == "out_for_delivery" or key.startswith("failed") and p.get("eta") == here.date().isoformat()
+            today = out_today or key.startswith("failed") and p.get("eta") == here.date().isoformat()
             if today and _said_in_brief(store, tell, now):
                 said.append(covers)
             elif key == "away":
