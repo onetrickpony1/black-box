@@ -39,6 +39,7 @@ DOC_KINDS = ("bills", "id", "insurance", "contracts", "medical", "travel", "work
 FOLDERS = ("inbox", "journal", "receipts", "docs", "senses") + NOTE_KINDS
 LEDGER_FIELDS = ("date", "merchant", "total", "currency", "vat", "category", "warranty_until", "file", "note",
                  "return_by")
+NAME_BYTES = 200  # the longest name of a kept file
 SAME_WORDS = timedelta(minutes=10)  # the same message kept again this soon is the same message
 GIT_ID = ("-c", "user.name=black-box", "-c", "user.email=black-box@localhost")
 # The owner's own git settings are for their own repos: here an ignore file would leave filings out of the history (and so
@@ -246,9 +247,9 @@ class Store:
             return None  # keep says so
         if source.resolve().is_relative_to(self.root / "inbox"):
             return Filed(self.rel(source.resolve()), _readable(source.name))
-        name = _safe_name(source.name)
+        names = {_safe_name(source.name), _plain_name(source.name)[-120:]}  # and as names were cut before
         for path in self._recent_inbox(when):
-            if path.name[7:] == name and filecmp.cmp(path, source, shallow=False):
+            if path.name[7:] in names and filecmp.cmp(path, source, shallow=False):
                 return Filed(self.rel(path), _readable(source.name))
         return None
 
@@ -792,8 +793,19 @@ def _readable(name: str) -> str:
 
 
 def _safe_name(name: str) -> str:
-    name = re.sub(r'[<>:"/\\|?*\x00-\x1f\[\]]', "_", _readable(name)).strip(" .")
-    return name[-120:] or "file"
+    """A name that any file system takes. One that is too long is cut before its extension, with room left for the time
+    in front and a "-2": what counts is bytes, 255 at most, and a letter can take four."""
+    name = _plain_name(_readable(name))
+    if len(name.encode()) > NAME_BYTES:
+        ending = Path(name).suffix
+        ending = ending if len(ending.encode()) <= 20 else ""  # "1. A long sentence": no extension
+        stem = name.removesuffix(ending).encode()[:NAME_BYTES - len(ending.encode())]
+        name = stem.decode("utf-8", "ignore").rstrip(" .") + ending
+    return name or "file"
+
+
+def _plain_name(name: str) -> str:
+    return re.sub(r'[<>:"/\\|?*\x00-\x1f\[\]]', "_", name).strip(" .")
 
 
 def _money(value: float | str | None, what: str) -> float:

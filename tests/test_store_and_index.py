@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 from datetime import datetime
+from pathlib import Path
 from typing import ClassVar
 
 import pytest
@@ -87,6 +88,30 @@ def test_a_name_that_isnt_utf8_is_kept_under_one_that_is(box, tmp_path):
     kept = box.keep([str(odd)])[0]
     assert kept.path.endswith("-r_sum_.pdf") and kept.summary == "r_sum_.pdf" and (box.root / kept.path).is_file()
     assert box.keep_once([str(odd)]) == [kept]
+
+
+@pytest.mark.parametrize("name, kept", [
+    ("书" * 83 + ".pdf", "书" * 65 + ".pdf"),
+    ("a" * 230 + ".tar.gz", "a" * 197 + ".gz"),
+    ("1. " + "ż" * 120, "1. " + "ż" * 98),
+    ("Invoice 12.pdf", "Invoice 12.pdf")], ids=["chinese", "two dots", "no extension", "short"])
+def test_a_long_name_is_shortened_and_keeps_its_extension(box, tmp_path, name, kept):
+    when = datetime(2026, 12, 12, 21, 15, 3)
+    (tmp_path / name).write_text("one")
+    assert box.keep([str(tmp_path / name)], when=when)[0].path.endswith(f"/211503-{kept}")
+    assert box.keep_once([str(tmp_path / name)], when=when)[0].path.endswith(f"/211503-{kept}")
+    (tmp_path / name).write_text("another")
+    assert "-2" in Path(box.keep_once([str(tmp_path / name)], when=when)[0].path).name
+
+
+def test_a_long_name_kept_before_isnt_kept_twice(box, tmp_path):
+    name = "书" * 80 + ".pdf"
+    when = datetime(2026, 12, 12, 21, 15, 3)
+    (tmp_path / name).write_text("one")
+    folder = box.root / "inbox/2026/12/12"
+    folder.mkdir(parents=True)
+    (folder / f"201503-{name}").write_text("one")
+    assert box.keep_once([str(tmp_path / name)], when=when)[0].path == f"inbox/2026/12/12/201503-{name}"
 
 
 @pytest.mark.skipif(sys.platform == "darwin", reason="a Mac takes only names that are UTF-8")
