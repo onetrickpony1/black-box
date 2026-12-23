@@ -4,7 +4,8 @@ black-box is a linked device of the owner's own Signal account (signal-cli, an u
 given every message of that account, so what this does with them is kept small and is all in this file:
 
 - Every message starts with who is writing ("🤖 Sam's assistant: "). `_deliver` puts it there, whatever it was asked.
-- A message goes out only after the owner's yes to its exact text, which is posted in the chat by this code. The people in
+- A message goes out only after the owner's yes to its exact text, which is posted in the chat by this code. The yes is
+  something they wrote after it that can only mean that one (consent.py). The people in
   `signal_without_asking` (config.toml, by their Signal id: the chat can't add anyone) are written to at once.
 - It reads only what someone it has just written to answers, for a day, in a conversation of two. Everything else is
   dropped as it comes in: never written down, logged or given to Claude. When the owner writes to that person themselves,
@@ -335,7 +336,7 @@ def message(store: Store, to: str, text: str, send: Callable[[str], bool], now: 
     tell the chat."""
     from . import suggestions
 
-    now, cfg = now or datetime.now(), load_config()
+    given, now, cfg = now, now or datetime.now(), load_config()
     _asked(now)
     full = _clean(text, cfg)
     try:
@@ -351,7 +352,7 @@ def message(store: Store, to: str, text: str, send: Callable[[str], bool], now: 
     item = suggestions.add(store, ACTION, f"💬 To {who['name']}: \"{full}\" Send it? (yes / no)",
                            {"id": who["id"], "name": who["name"], "text": full}, f"signal|{uuid.uuid4().hex}", now=now,
                            expires=now + ASK_FOR, source="chat")
-    if item is None or not suggestions.push_new(store, send, now, only=item["id"]):
+    if item is None or not suggestions.push_new(store, send, given, only=item["id"]):
         if item:
             suggestions.withdraw(store, item["id"])
         raise SignalError("the question couldn't be posted here, so nothing was sent")
@@ -375,6 +376,9 @@ def _time(value: object, now: datetime) -> datetime:
 
 
 def _yes(store: Store, item: dict, now: datetime, have_calendar: bool) -> dict:
+    from . import consent
+
+    consent.check(store, item)
     data = item["data"]
     try:
         _deliver(data["id"], data["name"], data["text"], now)

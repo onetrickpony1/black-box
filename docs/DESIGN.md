@@ -334,7 +334,7 @@ login before saving it.
   refused; the text is escaped so the chat shows it as it is sent, and is at most 3000 characters. The Message-ID is made with the
   question. When the connection breaks after the email was handed over, Sent Mail is searched for it before anything is sent again.
   As with any mail program, Gmail may put the computer's internet address in the headers; its name isn't given.
-- **Whose yes, and to what** (`consent.py`, before an email goes out). A tap is a yes to the one it is under. A typed yes
+- **Whose yes, and to what** (`consent.py`, before an email or a Signal message goes out). A tap is a yes to the one it is under. A typed yes
   comes from `said.json`, must be newer than the moment the question was really up (`shown` in `suggestions.json`), and has
   to agree in plain words: "send it" or "looks good" do, "and add milk" doesn't, and a "no" or "wait" after it stops it.
   What counts is what was waiting when it was written, so one "yes" never sends two: with several it has to name one by its
@@ -957,7 +957,7 @@ histories.
 
 Messages to people (`texts.py`) go through signal-cli, an unofficial program, as a linked device of the owner's own
 account; Signal has no device that can only send. The label at the start, the yes to the exact text (posted by the code,
-not by Claude) and `signal_without_asking` (config.toml, so out of the chat's reach) are enforced in code. The minute tick
+not by Claude, and checked by `consent.py` as for an email) and `signal_without_asking` (config.toml, so out of the chat's reach) are enforced in code. The minute tick
 fetches what came in only while an answer is awaited (24 hours after a message, until the owner writes to that person
 themselves), else every six hours to empty the queue, and drops the rest in memory. For the people in `signal_remember` what they and the owner write to each other is kept for 7
 days in `signal-kept.json` in the config folder (so in no backup, search or journal), and `messages_with` gives it to the

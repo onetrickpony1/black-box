@@ -20,6 +20,7 @@ PEOPLE = [{"uuid": SAM, "number": "+35699000001", "name": "Sam Borg"}, {"uuid": 
 class Phone:
     def __init__(self):
         self.runs, self.sent, self.incoming, self.result, self.chat, self.up = [], [], [], "SUCCESS", [], True
+        self.heard = [{"at": NOW.isoformat(), "text": "tell them"}]
 
     def run(self, args, stdin="", timeout=60):
         self.runs.append(args[0])
@@ -45,7 +46,7 @@ def phone(monkeypatch):
     monkeypatch.setattr(texts, "program", lambda: "signal-cli")
     monkeypatch.setattr(texts, "account", lambda: "+35699000004")
     monkeypatch.setattr(texts, "load_config", lambda: Config(signal_name="Alex", signal_without_asking=[SAM]))
-    monkeypatch.setattr(said, "_read", lambda: {"heard": [{"at": NOW.isoformat(), "text": "tell them"}]})
+    monkeypatch.setattr(said, "_read", lambda: {"heard": p.heard})
     return p
 
 
@@ -64,19 +65,47 @@ def ask(store, phone, to, text, now=NOW):
     return texts.message(store, to, text, phone.post, now)
 
 
+def yes(store, phone, at, text="yes", sid=""):
+    phone.heard.append({"at": at.isoformat(), "text": text})
+    return suggestions.answer(store, sid, True, at)
+
+
 def test_most_people_are_written_to_only_after_a_yes_to_the_exact_text(store, phone):
     out = ask(store, phone, "luke", "Alex is\nlate")
     assert "Not sent yet" in out and phone.sent == []
     assert phone.chat == ["💬 To Luke: \"🤖 Alex's assistant: Alex is late\" Send it? (yes / no)"]
-    done = suggestions.answer(store, "", True, NOW + timedelta(minutes=1))
+    done = yes(store, phone, NOW + timedelta(minutes=1))
     assert phone.sent == [(LUKE, "🤖 Alex's assistant: Alex is late")] and "Sent to Luke" in done["done"]
+
+
+def test_the_chat_cannot_say_yes_for_the_owner(store, phone):
+    ask(store, phone, "Luke", "Does Friday work?")
+    sid = suggestions.pending(store, NOW)[0]["id"]
+    with pytest.raises(FilingError, match="only their own yes"):
+        suggestions.answer(store, sid, True, NOW + timedelta(minutes=1))
+    assert phone.sent == [] and suggestions.pending(store, NOW)[0]["id"] == sid
+    yes(store, phone, NOW + timedelta(minutes=2), "looks good", sid)
+    assert len(phone.sent) == 1
+
+
+def test_one_yes_never_sends_two_messages(store, phone):
+    ask(store, phone, "Luke", "One")
+    ask(store, phone, "Ana", "Two")
+    luke, ana = (next(i["id"] for i in suggestions._load(store) if i["data"]["name"] == n) for n in ("Luke", "Ana Vella"))
+    for sid in (luke, ana):
+        with pytest.raises(FilingError, match="who it is to") as told:
+            yes(store, phone, NOW + timedelta(minutes=1), sid=sid)
+        assert "👍" not in str(told.value)  # a message to a person has no buttons
+    assert phone.sent == []
+    yes(store, phone, NOW + timedelta(minutes=2), "Ana's", ana)
+    assert [who for who, _ in phone.sent] == ["5"]
 
 
 def test_a_no_or_a_new_text_sends_nothing_of_the_old_one(store, phone):
     ask(store, phone, "Luke", "One")
     ask(store, phone, "Luke", "Two", NOW + timedelta(minutes=1))
     assert len(suggestions.pending(store, NOW + timedelta(minutes=2))) == 1
-    suggestions.answer(store, "", True, NOW + timedelta(minutes=2))
+    yes(store, phone, NOW + timedelta(minutes=2))
     assert [t for _, t in phone.sent] == ["🤖 Alex's assistant: Two"]
     ask(store, phone, "Luke", "Three", NOW + timedelta(minutes=3))
     suggestions.answer(store, "", False, NOW + timedelta(minutes=4))
@@ -117,9 +146,9 @@ def test_a_yes_that_fails_can_be_said_again(store, phone):
     ask(store, phone, "Luke", "Hi")
     phone.result = "NETWORK_FAILURE"
     with pytest.raises(FilingError, match="still open"):
-        suggestions.answer(store, "", True, NOW + timedelta(minutes=1))
+        yes(store, phone, NOW + timedelta(minutes=1))
     phone.result = "SUCCESS"
-    assert "Sent to Luke" in suggestions.answer(store, "", True, NOW + timedelta(minutes=2))["done"]
+    assert "Sent to Luke" in yes(store, phone, NOW + timedelta(minutes=2), "try again")["done"]
 
 
 def test_without_signal_the_owner_gets_the_text_and_no_command(store, phone, monkeypatch):
