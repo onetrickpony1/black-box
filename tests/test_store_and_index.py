@@ -48,6 +48,27 @@ def test_init_makes_the_skeleton_once_and_never_touches_your_edits(box):
     assert (box.root / "AGENTS.md").read_text() == "mine"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no such modes")
+def test_a_folder_that_was_there_and_the_files_kept_in_it_are_yours_only(tmp_path, photo, capsys):
+    root = tmp_path / "restored"
+    root.mkdir()
+    root.chmod(0o755)
+    photo.chmod(0o444)
+    assert main(["--data", str(root), "init"]) == 0
+    assert root.stat().st_mode & 0o777 == 0o700
+    os.umask(0o022)  # as a new command starts
+    assert main(["--data", str(root), "search", "x"]) == 0
+    box = Store(root)
+    kept = [box.keep([str(photo)])[0].path, box.file_doc(str(photo), "other", "Plan").path]
+    kept += [box.file_receipt(str(photo), "Corner Cafe", "2026-12-12", 4.5).path, "receipts/receipts.csv", ".index.db"]
+    kept += [k.replace(".md", ".jpg") for k in kept[1:3]]
+    (tmp_path / "invoice.pdf").write_text("%PDF")
+    (tmp_path / "invoice.pdf").chmod(0o644)
+    box.attach(kept[2], str(tmp_path / "invoice.pdf"))
+    for path in (*kept, kept[2].replace(".md", ".pdf")):
+        assert (root / path).stat().st_mode & 0o777 == 0o600, path
+
+
 def test_your_own_git_settings_dont_reach_the_data_folder(tmp_path, photo):
     hooks = tmp_path / "hooks"
     hooks.mkdir()

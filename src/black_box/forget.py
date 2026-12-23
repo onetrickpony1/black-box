@@ -160,7 +160,7 @@ def forget_period(store: Store, words: list[str], cfg: Config, now: datetime | N
             except BaseException:
                 forgotten.take_back(start, report.until)
                 raise
-            report.then("the old versions in the folder's history", _prune, store)
+            report.then("the old versions in the folder's history", _prune, store, start)
         if errands:
             report.then("the errands", _delete, errands)
             report.then("where the errands' browser went", _browser)
@@ -325,9 +325,9 @@ def _sent_files(folder: Path, start: datetime) -> None:
 
 # the data folder and its history
 
-def _base(store: Store, start: datetime) -> str:
+def _base(store: Store, start: datetime, ref: str = "HEAD") -> str:
     """The last commit from before the stretch, "" when there is none."""
-    return store._git("rev-list", "-1", f"--before={start.astimezone().isoformat()}", "HEAD").stdout.strip()
+    return store._git("rev-list", "-1", f"--before={start.astimezone().isoformat()}", ref, "--").stdout.strip()
 
 
 def _show(store: Store, base: str, path: str) -> bytes:
@@ -534,13 +534,34 @@ def _history(store: Store, base: str) -> None:
     store._git("update-ref", "HEAD", head)
 
 
-def _prune(store: Store) -> None:
+def _prune(store: Store, start: datetime) -> None:
     """Deletes for good what is no longer in the history."""
     git = store.root / ".git"
+    _other_refs(store, start)
     for name in ("ORIG_HEAD", "FETCH_HEAD", "COMMIT_EDITMSG"):
         (git / name).unlink(missing_ok=True)
     store._git("reflog", "expire", "--expire=now", "--expire-unreachable=now", "--all")
-    store._git("gc", "--quiet", "--prune=now")
+    store._git("-c", "gc.bigPackThreshold=0", "gc", "--quiet", "--prune=now")
+
+
+def _other_refs(store: Store, start: datetime) -> None:
+    """What else in git still holds the stretch. A folder restored from a backup has the history as it was then under
+    `origin`, which black-box never uses, so it goes. A branch made by hand goes back to before the stretch, and a tag or
+    a stash from then goes."""
+    current = store._git("symbolic-ref", "-q", "HEAD", check=False).stdout.strip()
+    rows = store._git("for-each-ref", "--format=%(refname) %(objectname) %(creatordate:unix)").stdout.splitlines()
+    for ref, tip, *made in (row.split(" ") for row in rows):
+        keep = tip
+        if ref.startswith("refs/remotes/"):
+            keep = ""
+        elif ref.startswith("refs/heads/"):
+            keep = tip if ref == current else _base(store, start, ref)
+        elif made and made[0] and int(made[0]) > start.timestamp():
+            keep = ""
+        if not keep:
+            store._git("update-ref", "--no-deref", "-d", ref)
+        elif keep != tip:
+            store._git("update-ref", ref, keep)
 
 
 # what is made from the files

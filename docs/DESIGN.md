@@ -140,7 +140,8 @@ or in the next morning's brief, and `reopen_reminder` undoes it.
   afresh by itself, since the chat would otherwise have no tools at all.
 - **State files are written whole:** to a copy beside them that then takes their place (`config.write_whole`), so a crash
   halfway leaves the old one. A file that several processes change is changed under a lock.
-- Files are owner-only (`0600`, folders `0700`).
+- Files are owner-only (`0600`, folders `0700`): every command sets the umask, a copied file gets `0600` whatever it had,
+  and `init` closes a folder that was there already.
 
 ## 3. The MCP server: `black-box mcp`
 
@@ -1011,7 +1012,8 @@ timer is held off meanwhile. In order:
 - **The data folder**: compared with the last commit before it. New files go; changed ones go back, line by line, but
   a line or file deleted since stays deleted; one only moved goes back. Mail, day records, reminders and suggestions
   lose the entries from that time and keep the rest as it is now. `AGENTS.md` and the settings stay. Then everything
-  after that commit becomes one new commit, and the old ones are pruned from git. It is all or nothing: what isn't
+  after that commit becomes one new commit, and the old ones are pruned from git, with any `origin` that a restored
+  backup left; a branch made by hand goes back to before the time. It is all or nothing: what isn't
   committed yet is committed first, and when a file can't be done, the folder is put back from that commit, nothing else
   is touched and the message names the file.
 - **The chat's conversation**: the transcripts of the data folder's own Claude sessions are cut at the last prompt

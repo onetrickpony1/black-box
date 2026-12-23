@@ -192,6 +192,37 @@ def test_one_thing_that_fails_after_it_doesnt_hold_up_the_rest(store, ago, monke
     assert SECRET.encode() not in everything(store.root) and "away" not in presence.log_path().read_text()
 
 
+def test_a_restored_folder_forgets_what_the_backup_brought_too(store, ago, tmp_path):
+    with ago(5):
+        store.file_note("notes", "Plan", f"the {SECRET} plan")
+    bundle = tmp_path / "box.bundle"
+    store._git("bundle", "create", "-q", str(bundle), "--all")
+    subprocess.run(["git", "clone", "-q", str(bundle), str(tmp_path / "restored")], check=True)
+    restored = Store(tmp_path / "restored")
+    restored.remember("Something said since")
+    assert "origin/main" in restored._git("branch", "-r").stdout
+    go(restored)
+    assert SECRET.encode() not in everything(restored.root) and "blue box" in (restored.root / "facts.md").read_text()
+
+
+def test_branches_and_stashes_made_by_hand_lose_only_that_time(store, ago):
+    with ago(200):
+        store._git("checkout", "-q", "-b", "trial")
+        store.file_note("notes", "Trial", "on a branch of its own")
+        store._git("tag", "kept")
+    with ago(5):
+        store.file_note("notes", "Trial", f"the {SECRET} plan")
+        store._git("tag", "newer")
+        store._git("checkout", "-q", "main")
+        store._git("branch", "-q", "new-one", "trial")
+        (store.root / "facts.md").write_text(SECRET)
+        store._git("-c", "user.name=x", "-c", "user.email=x@localhost", "stash")
+    go(store)
+    assert SECRET.encode() not in everything(store.root)
+    assert "on a branch of its own" in store._git("show", "trial:notes/trial.md").stdout
+    assert store._git("tag").stdout == "kept\n" and not store._git("stash", "list").stdout
+
+
 def test_deleted_things_never_come_back(store, ago):
     with ago(200):
         store.file_note("notes", "Old secret", "private")

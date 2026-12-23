@@ -188,6 +188,7 @@ def _main(argv: list[str] | None) -> int:
         return 2
 
     sure = True  # that this is the data folder
+    os.umask(0o077)  # what black-box writes is yours alone to read, also in a folder it didn't make
     try:
         root = (Path(args.data).expanduser() if args.data else load_config().data).resolve()
     except ConfigError:

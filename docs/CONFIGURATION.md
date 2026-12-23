@@ -89,5 +89,11 @@ The chat's settings in the folder and the timers hold its full path, so after a 
 somewhere safe: without it a backup can't be opened. The newest 7 backups are kept. To restore one:
 
 ```
+umask 077
 gpg --decrypt FILE > box.bundle && git clone box.bundle BlackBox
+git -C BlackBox remote remove origin && rm box.bundle
 ```
+
+`umask 077` makes it readable by you only. The last line takes away the link to `box.bundle` and that file, which is
+everything without encryption. For a folder you restored without these, run `black-box init` (it closes the folder to other
+users) and that last line.

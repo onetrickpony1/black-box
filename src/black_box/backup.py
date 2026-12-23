@@ -9,7 +9,8 @@ The folder may be on another computer: it is touched only when a backup is made.
 copied over no faster than `backup_mbps`, and gets its name once all of it is there. When that was, or why it failed, is
 kept in ``backup.json`` in the config folder, so nothing has to look in the folder to know.
 
-To restore: gpg --decrypt FILE > box.bundle && git clone box.bundle BlackBox
+To restore, with `umask 077` first: gpg --decrypt FILE > box.bundle && git clone box.bundle BlackBox, then
+git -C BlackBox remote remove origin && rm box.bundle (docs/CONFIGURATION.md says why).
 """
 
 from __future__ import annotations

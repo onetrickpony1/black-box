@@ -27,7 +27,7 @@ import threading
 import time
 import unicodedata
 from collections.abc import Callable
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from importlib import resources
@@ -169,11 +169,13 @@ class Store:
     # setting up
 
     def init(self) -> list[str]:
-        """Create the folder, its skeleton and its git repo. Never touches a file that is already there.
-        Returns what was created."""
+        """Create the folder, its skeleton and its git repo. Never touches a file that is already there, and makes the
+        folder yours alone to open. Returns what was created."""
         os.umask(0o077)
         made: list[str] = []
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with suppress(OSError):  # a Windows disk under WSL has no such modes
+            self.root.chmod(0o700)
         for name in FOLDERS:
             folder = self.root / name
             if not folder.exists():
@@ -232,7 +234,7 @@ class Store:
             if not source.is_file():
                 raise FilingError(f"no file at {raw}")
             target = self._free(folder / f"{stamp}-{_safe_name(source.name)}")
-            shutil.copy2(source, target)
+            _copy(source, target)
             kept.append(Filed(self.rel(target), _readable(source.name)))
         if not kept:
             raise FilingError("nothing to keep: give text, files or both")
@@ -341,7 +343,7 @@ class Store:
         target, sidecar = self._free_pair(folder, f"{day.isoformat()}-{slug(merchant, 40)}-{amount:.2f}",
                                           _suffix(source) if source else ".file")
         if source:
-            shutil.copy2(source, target)
+            _copy(source, target)
         else:
             target = sidecar
         fields = {"kind": "receipt", "date": day.isoformat(), "merchant": merchant.strip(), "total": amount,
@@ -368,7 +370,7 @@ class Store:
         beside = target.with_name(target.stem + _suffix(source))
         if beside.exists():
             raise FilingError(f"{self.rel(beside)} is there already")
-        shutil.copy2(source, beside)
+        _copy(source, beside)
         target.write_text(target.read_text(encoding="utf-8").rstrip("\n") + f"\n\n![[{beside.name}]]\n",
                           encoding="utf-8")
         self.commit(f"Added {beside.name} to its receipt")
@@ -391,7 +393,7 @@ class Store:
         folder = self.root / "docs" / kind
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         target, sidecar = self._free_pair(folder, f"{date.today().isoformat()}-{slug(title, 50)}", _suffix(source))
-        shutil.copy2(source, target)
+        _copy(source, target)
         sidecar.write_text(front_matter(fields) + f"# {title.strip()}\n\n![[{target.name}]]\n"
                            + (f"\n{note.strip()}\n" if note.strip() else ""), encoding="utf-8")
         self.commit(f"Filed document: docs/{kind}/{target.name}")
@@ -846,6 +848,12 @@ def _drop_lines(note: Path, fits: Callable[[str], bool]) -> list[str]:
         text = re.sub(r"^## \d{4}-\d{2}-\d{2}\n\s*(?=^## |\Z)", "", "".join(left), flags=re.M)
         note.write_text(head + text.rstrip("\n") + "\n", encoding="utf-8")
     return gone
+
+
+def _copy(source: Path, target: Path) -> None:
+    """With the times it had, but readable by you only, whoever could read the original."""
+    shutil.copy2(source, target)
+    target.chmod(0o600)
 
 
 def _suffix(path: Path) -> str:
