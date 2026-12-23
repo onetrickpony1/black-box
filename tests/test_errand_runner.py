@@ -630,7 +630,7 @@ def test_a_new_password_signs_every_phone_out(store, capsys):
     from black_box.errand_runner import view_password
 
     first, mark = view_password.password(), view_password.cookie().split(";")[0]
-    assert view_password.password() == first and len(first) == 19 and view_password.known(f"other=1; {mark}")
+    assert view_password.password() == first and len(first) == 19 and view_password.known(f'prefs={{"a":1, "b"}}; {mark}; x')
     assert os.name == "nt" or view_password.path().stat().st_mode & 0o777 == 0o600
     assert cli.main(["--data", str(store.root), "errand", "password", "--new"]) == 0
     shown = capsys.readouterr()

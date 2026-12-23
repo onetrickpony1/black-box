@@ -14,7 +14,6 @@ import os
 import re
 import secrets
 import time
-from http.cookies import CookieError, SimpleCookie
 from pathlib import Path
 
 from ..config import config_dir, write_whole
@@ -69,12 +68,10 @@ def cookie() -> str:
 
 
 def known(header: str | None) -> bool:
-    """Whether a request's Cookie header is from a phone that gave it."""
-    try:
-        got = SimpleCookie(header or "").get(COOKIE)
-    except CookieError:
-        return False
-    return bool(got) and hmac.compare_digest(got.value.encode(), _mark().encode())
+    """Whether a request's Cookie header is from a phone that gave it. Split by hand: cookies of other pages on this
+    computer come along, and one that isn't well formed makes SimpleCookie drop them all."""
+    pairs = (part.strip().partition("=") for part in (header or "").split(";"))
+    return any(name == COOKIE and hmac.compare_digest(value.encode("utf-8", "replace"), _mark().encode()) for name, _, value in pairs)
 
 
 class Door:
