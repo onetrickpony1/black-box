@@ -84,6 +84,8 @@ def _state(store: Store) -> dict:
         if not isinstance(state.get(key), list):
             state[key] = []
     state["waits"] = [w for w in state["waits"] if isinstance(w, dict) and w.get("id") and w.get("kind") in KINDS]
+    for w in state["waits"]:  # one kept with a sign, as they were at first
+        w["currency"] = _currency(w.get("currency")) or w.get("currency") or ""
     return state
 
 
@@ -98,6 +100,13 @@ def _iso(now: datetime) -> str:
 
 def _line(value: object, limit: int) -> str:
     return mail.clean_line(redact(mail.strip_links(str(value or ""))), limit).rstrip(" .")
+
+
+def _currency(text: object) -> str:
+    """The three letters receipts have: "€" and "euros" as "EUR". "" when it can't be read."""
+    said = str(text or "").strip()
+    found = mail.CURRENCIES.get(said, said).upper()
+    return found if re.fullmatch(r"[A-Z]{3}", found) else "EUR" if found in ("EURO", "EUROS") else ""
 
 
 def refs_in(text: str) -> list[str]:
@@ -163,9 +172,11 @@ def add(store: Store, who: str, what: str = "", kind: str = "answer", by: str = 
         days, last = max(1, (date.fromisoformat(last) - (errands._day(begin) or now.date())).days), ""
     if amount is not None:
         amount = errands._amount(abs(amount)) or None
+    if amount and not (currency := _currency(currency or "EUR")):
+        raise FilingError("currency is three letters, such as EUR")
     found = ADDRESS.search(email or "")
     new = {"kind": kind, "who": who, "what": _line(what, 80), "amount": amount,
-           "currency": (currency or "EUR").strip().upper()[:3] if amount else "", "refs": refs_in(reference),
+           "currency": currency if amount else "", "refs": refs_in(reference),
            "email": found.group().casefold() if found else "", "site": host, "by": last,
            "days": days if days is not None else None if last else DAYS.get(kind),
            "guessed": not last and days is None, "business": bool(business_days),
@@ -228,8 +239,10 @@ def from_errand(store: Store, run: dict, result: dict, now: datetime | None = No
         return str(result["loose_end"])
     if not said.get("who") or result.get("outcome") != "done" or run.get("dry_run"):
         return ""
+    # an amount in a currency that can't be read isn't known: what comes is asked about
+    known = not said.get("currency") or _currency(said["currency"])
     wait = add(store, said["who"], said.get("what", ""), said.get("kind", "other"), said.get("by", ""),
-               said.get("days"), bool(said.get("business_days")), said.get("amount"), said.get("currency", ""),
+               said.get("days"), bool(said.get("business_days")), said.get("amount") if known else None, said.get("currency", ""),
                said.get("reference", ""), said.get("email", ""), errand=str(run["id"]), now=now,
                chases=str((run.get("after") or {}).get("loose_end") or ""))
     result["loose_end"] = wait["id"]

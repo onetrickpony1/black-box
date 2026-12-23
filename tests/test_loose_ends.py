@@ -79,6 +79,35 @@ def test_a_refund_that_came_is_said_once(store, got):
     assert tick(store, NOW + DAY) == [] and tick(store, NOW + 60 * DAY) == [] and open_ones(store) == []
 
 
+@pytest.mark.parametrize("written, letters", [("€", "EUR"), (" eur ", "EUR"), ("euros", "EUR"), ("", "EUR"), ("$", "USD"),
+                                              ("£", "GBP")])
+def test_a_currency_is_kept_as_receipts_have_it(store, written, letters):
+    assert kettle(store, currency=written)["currency"] == letters
+    refund(store, currency=letters)
+    assert tick(store, NOW + DAY) == [f"✅ Example Shop refunded the kettle, {letters} 18.40."] and open_ones(store) == []
+
+
+def test_a_wait_kept_with_a_sign_is_read_with_its_letters(store):
+    kettle(store)
+    path = store.root / loose_ends.FILE
+    path.write_text(path.read_text().replace('"EUR"', '"€"'))
+    assert loose_ends.listed(store)[0]["amount"] == "EUR 18.40"
+    refund(store, currency="USD")
+    assert tick(store, NOW + DAY) == [] and open_ones(store) == ["Example Shop"]
+    refund(store, key="k2")
+    assert tick(store, NOW + DAY) == ["✅ Example Shop refunded the kettle, EUR 18.40."]
+
+
+def test_a_currency_that_cant_be_read_is_refused_in_the_chat_and_asked_about_from_an_errand(store):
+    with pytest.raises(FilingError, match="three letters"):
+        kettle(store, currency="beans")
+    run = {"id": ended(store, {"outcome": "done"}, NOW, name="Return").name, "dry_run": False}
+    awaits = {"who": "Example Shop", "kind": "refund", "what": "the kettle", "amount": 18.40}
+    assert loose_ends.from_errand(store, run, {"outcome": "done", "awaits": {**awaits, "currency": "beans"}}, NOW)
+    refund(store)
+    assert tick(store, NOW + DAY) == ["Example Shop refunded EUR 18.40. Is that the money for the kettle? (yes / no)"]
+
+
 def test_what_a_mail_alert_said_isnt_repeated(store):
     kettle(store)
     mail(store, [], at=NOW + DAY, important=True, msgid="k1", summary="They refunded EUR 18.40.")
