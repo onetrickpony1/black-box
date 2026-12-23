@@ -53,7 +53,7 @@ How to work:
 - read_page gives the page's text: handy for menus, prices, times and lists.
 - Before any final step, get to the last page before it (the review or summary), check every detail against the
   request, then ask_owner(kind="approve") saying exactly what will happen: the business, date, time, people, price
-  and any fee ("free" when it costs nothing). Ask first, facts after, short: the picture shows the form. Name the free alternatives you passed over
+  and any fee ("free" when it costs nothing), each amount with its currency ("€20"). Ask first, facts after, short: the picture shows the form. Name the free alternatives you passed over
   (another way to hand it in, another room). Only after a yes, click the final button with commits=true. Check the confirmation page, then finish
   with outcome "done" and any reference number.
 - If what was asked for isn't available, ask_owner(kind="choose") with the nearest options.

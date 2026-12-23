@@ -117,7 +117,8 @@ def build(folder: Path, session: Session | None = None) -> FastMCP:
     def ask_owner(question: str, kind: str = "approve", choices: list[str] | None = None,
                   alternatives: list[str] | None = None, held_minutes: float = 0):
         """Ask the owner and wait for the answer (they are on their phone; it can take a while). kind: approve
-        (a yes before a final step: say exactly what will happen, with the date, time, price and any fee),
+        (a yes before a final step: say exactly what will happen, with the date, time, price and any fee, each
+        amount with its currency: "€20"),
         choose (what they asked for isn't there: give 2-6 choices, each under 60 characters), signin or captcha
         (only they can do that), info (a question you can't answer yourself). They see a screenshot with the
         question, so leave out what the form shows. The ask comes first, then only what decides it, in under 220

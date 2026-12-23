@@ -117,8 +117,17 @@ def card_number(text: str) -> bool:
     return any(luhn(m.group()) for m in LONG_DIGITS.finditer(text))
 
 
-PRICE = re.compile(r"(?:[€$£]|\b(?:EUR|USD|GBP|CHF)\b)\s?(\d[\d.,]*)|"
-                   r"(\d[\d.,]*)\s?(?:[€$£]|(?:EUR|USD|GBP|CHF)\b)", re.IGNORECASE)
+# How a currency is written, and what it can stand for: "$" is several, so "$20" and "CAD 20" may be the same
+_DOLLARS, _KRONER = {"USD", "CAD", "AUD", "NZD"}, {"SEK", "NOK", "DKK"}
+CURRENCIES = {**{c.lower(): {c} for c in ("EUR", "GBP", "CHF", "PLN", "CZK", "HUF", "JPY", *_DOLLARS, *_KRONER)},
+              **dict.fromkeys(("€", "euro", "euros"), {"EUR"}), **dict.fromkeys(("£", "pound", "pounds"), {"GBP"}),
+              **dict.fromkeys(("$", "dollar", "dollars"), _DOLLARS), "us$": {"USD"}, "kr": _KRONER,
+              "franc": {"CHF"}, "francs": {"CHF"}, "zł": {"PLN"}, "kč": {"CZK"}, "¥": {"JPY"},
+              **{c: {c} for c in "₺₹₩₪₴₽฿₫"}}
+CURRENCY = re.compile("|".join(rf"(?<![^\W\d_]){re.escape(c)}(?![^\W\d_])" if c.isalpha() else re.escape(c)
+                               for c in sorted(CURRENCIES, key=len, reverse=True)), re.IGNORECASE)
+# "1 234,50" and "1'234.50" are one number; "20 150" after a date or a time isn't
+NUMBER = re.compile(r"(?<![\d:/.,])[1-9]\d{0,2}(?:[ '’]\d{3})+(?!\d)(?:[.,]\d{1,2}(?!\d))?|\d[\d.,]*")
 
 
 def _number(text: str) -> float:
@@ -130,11 +139,56 @@ def _number(text: str) -> float:
     return float(re.sub(r"\D", "", whole) + "." + cents)
 
 
+def _amounts(text: str) -> list[list[tuple[str, float, set[str]]]]:
+    """The amounts of money in a text, each as (as written, number, currencies). A number without a currency (a time, a
+    date, how many people) is none. An amount is a list of how it can be read: "for 4 EUR 20" may say 4 or 20."""
+    text = " ".join(str(text or "").split())
+    numbers = [m for m in NUMBER.finditer(text) if not re.match(r":\d", text[m.end():])]  # not the hour of a time
+    out, taken = [], -1
+    for sign in CURRENCY.finditer(text):
+        before = next((m for m in numbers if m.start() > taken and m.end() <= sign.start() and
+                       re.fullmatch(r"[-–—]{0,2} ?", text[m.end():sign.start()]) and
+                       not re.search(r"\d[:/]$|\d{4}-\d\d-$", text[:m.start()])), None)  # nor its minutes, nor the end of a date
+        after = next((m for m in numbers if m.start() >= sign.end() and text[sign.end():m.start()] in ("", " ")), None)
+        if before and after:  # the one written against it: "for 4 €20", "40€ 2 people"
+            close = text[sign.start() - 1] != " ", after.start() == sign.end()
+            before, after = (before if close[0] or not close[1] else None), (after if close[1] or not close[0] else None)
+        stands = CURRENCIES[sign.group().casefold()]
+        ways = [(text[m.start():sign.end()] if m is before else text[sign.start():m.end()].rstrip(" .,"),
+                 _number(m.group()), stands) for m in (before, after) if m]
+        if ways:
+            out.append(ways)
+            taken = after.start() if after else before.start()
+    return out
+
+
 def unnamed_price(label: str, told: str) -> str:
-    """The price on a button when the owner wasn't told it, or "". Nothing to pay needs no telling."""
-    prices = {m.group().strip(" .,"): _number(m[1] or m[2]) for m in PRICE.finditer(label)}
-    known = {_number(n) for n in re.findall(r"\d[\d.,]*", told)}
-    return "" if not any(prices.values()) or known & set(prices.values()) else next(p for p, v in prices.items() if v)
+    """The prices on a button that the owner wasn't told, or "". Only an amount of money in the same currency tells them
+    one, never a time, a date or a number of people. Nothing to pay needs no telling."""
+    known = [ways[0] for ways in _amounts(told) if len(ways) == 1]
+    unnamed = []
+    for ways in _amounts(label):
+        prices = [w for w in ways if w[1]]
+        if prices and not any(n == said and stands & meant for _, n, stands in prices for _, said, meant in known):
+            unnamed.append(prices[-1][0])
+    return " and ".join(dict.fromkeys(unnamed))
+
+
+def shown_on(probe: dict | None) -> str:
+    """All that is written on what is pressed: its label, a dialog's words, what is inside a frame."""
+    probe = probe or {}
+    inner = probe.get("inner") or {}
+    return " / ".join(p for p in (label_of(probe), str(probe.get("dialog") or ""), label_of(inner)) if p)
+
+
+def pressed_by(key: str, focus: dict | None) -> dict | None:
+    """What a key presses: the thing in focus, or from a form's box the form's first button."""
+    box = (focus or {}).get("inner") or focus or {}
+    default = (box.get("form") or {}).get("default")
+    if default and box.get("tag") in ("input", "select") and box.get("type") not in ("submit", "button", "image") and \
+            not (key == "space" and box.get("type") in ("checkbox", "radio")):
+        return default
+    return focus
 
 
 def final_words(text: str) -> str:

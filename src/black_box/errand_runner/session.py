@@ -369,7 +369,7 @@ class Session:
                     verdicts["refused"] = True
                     return ("Not pressed: the owner sent a message first." + news + "\nAct on it, then ask_owner "
                             "again before this step, with the details as they are now.")
-                if surprise := self._other_price(focus):
+                if surprise := self._other_price(guard.pressed_by(name, focus)):
                     verdicts["refused"] = True
                     return surprise
                 self._use_yes()
@@ -397,12 +397,13 @@ class Session:
         """The owner's yes is to the price they were told. A button with another one on it ("Pay €48.00"), or with one
         they never heard, needs a new yes."""
         yes = self.approvals.live(self.clock()) or {}
-        price = guard.unnamed_price(guard.label_of(probe or {}), f"{yes.get('question', '')} {yes.get('answer', '')}")
+        price = guard.unnamed_price(guard.shown_on(probe), f"{yes.get('question', '')} | {yes.get('answer', '')}")
         if not price:
             return ""
         self._end_yes()
         return (f"Refused: the button says {price}, and the owner wasn't told that amount. ask_owner again (kind "
-                "'approve') with what it really costs, before this step.")
+                "'approve') with what it really costs, before this step. Write each amount with its currency right "
+                "before it, as in \"€12.50\": a number without one, or in another currency, doesn't count.")
 
     def _moved_on(self) -> str:
         """A yes covers the step it was asked about: once a detail is typed or a page opened after it, a final click

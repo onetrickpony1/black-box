@@ -441,6 +441,8 @@
   a "Next" button whose form goes to a final step.
 - "You sure?", "yes?" and "yes 👎" no longer count as your yes to an errand's last step, and "the 21:30?" no longer picks
   21:30: the errand is told what you said. "Yes!", "ok 👍" and "yes please 🙂" still do.
+- An errand no longer pays an amount you weren't told because its question had the same number in a time, a date or the
+  number of people. Every price on the button has to be in the question, in the same currency, or it asks again.
 - A yes to an errand is over as soon as it asks you something else or you send it a message. Before, it could still press
   the last button after a "no" or a "wait".
 - In the live view, a word the phone corrects is no longer lost, and the link open in two places no longer jumps

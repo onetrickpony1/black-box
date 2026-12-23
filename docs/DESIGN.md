@@ -593,7 +593,10 @@ and, for a delivery errand, the parcels black-box knows from the mail. The model
 - *An approval ends* as soon as the errand asks the owner anything else, whatever the answer, when it reads a message from
   them, and when it types something or opens a page. A yes that comes together with a message allows nothing. The errand
   is told so each time, and it is saved at once, so a restarted session doesn't bring it back.
-  choice's own text may be in it. It lets three final clicks through within 20 minutes, for this errand only. Even then, a final click whose form still has an
+- *The price.* A yes covers only the amounts the owner was told: every price on the button has to be in the question or
+  the choice, in the same currency. A time, a date, a number of people or any other number without a currency isn't one,
+  and "for 4 EUR 20" is too unclear to count. Otherwise it is refused, and the errand asks again.
+- *Ticked extras.* Even with a yes, a final click whose form still has an
   opt-in or upsell ticked is refused until it is unticked (or the model says the owner asked for it).
 - *Never typed:* anything that passes the Luhn check as a card number, anywhere; nothing at all into a password
   field, a field marked `one-time-code` or `cc-*`, or one named or labelled for a password, PIN, code, card
@@ -611,8 +614,7 @@ and, for a delivery errand, the parcels black-box knows from the mail. The model
 **Offered errands** (`offers.py`). Four messages carry an offer, as a suggestion with the action `start_errand`: a
 failed delivery (open for 3 days), a free trial about to turn paid and a yearly renewal (open until the end of that
 day where the owner is), and a flight's check-in (until it departs). The yes only starts the errand; its final step
-needs a yes of its own, since only `ask_owner` gives approvals. A yes covers only the price that was said: a button with
-another one is refused, and the errand asks again.
+needs a yes of its own, since only `ask_owner` gives approvals. It covers only the price that was said (see The price, above).
 
 - *From email, so not trusted.* The errand never gets an address from the email. It starts at the carrier's or
   airline's own site when that is in `CARRIERS` or `AIRLINES`, else it looks for the official one, and its context

@@ -409,7 +409,23 @@ def test_a_final_click_is_refused_then_allowed_after_yes(store):
     ("Book the table for 4?", "Confirm booking", False),
     ("Order the kettle for €1,234.50?", "Pay 1.234,50 EUR", False),
     ("Book the table for 4? EUR 20 deposit.", "Pay €28.00", True),
-    ("Book the table for 4 on Friday at 20:00?", "Pay €20.00", False),  # known limit: any number that was said counts
+    ("Book the table for 4 on Friday at 20:00?", "Pay €20.00", True),  # a time, how many people, a date: no price
+    ("Book the table for 4?", "Pay €4 fee", True),
+    ("Book the table on 15 May?", "Confirm and pay €15", True),
+    ("Book the table for 4 €20 deposit?", "Pay €4", True),
+    ("Book the table for 4 €20 deposit?", "Pay €20", False),
+    ("Book the table for 4 EUR 20 deposit?", "Pay €4", True),  # says 4 or 20: asked again
+    ("Book it for Friday 20:00 EUR 35?", "Pay €35", False),
+    ("Order the kettle for 48 euros?", "Pay €48.00", False),
+    ("Order the kettle? € 48,-", "Pay €48.00", False),
+    ("Order the kettle? 48,- euro in all.", "Pay EUR 48", False),
+    ("Order the sofa for €1234.50?", "Pay 1 234,50 €", False),
+    ("Order the lamp for €234.50?", "Pay 1 234,50 €", True),
+    ("Order the kettle for €20?", "Pay £20", True),  # the same number, other money
+    ("Order the kettle for €20?", "Pay 20 kr", True),
+    ("Order the kettle for USD 20?", "Pay $20", False),
+    ("Order the kettle for €48?", "Pay €60 (was €48)", True),
+    ("Order the kettle for €48, €5 of it delivery?", "Pay €48 (€5 delivery)", False),
     ("Book the table for 4?", "Book and pay £12", True)])
 def test_a_yes_covers_only_the_price_that_was_said(store, asked, label, held):
     folder = errand(store)
@@ -420,6 +436,43 @@ def test_a_yes_covers_only_the_price_that_was_said(store, asked, label, held):
     assert ("wasn't told that amount" in reply.text) == held and (d.done == []) == held
     if held:  # and that yes is over
         assert steps(folder)[-1]["refused"] and "Ask the owner first" in s.click(1, 1, "Pay", commits=True).text
+
+
+def test_a_price_refused_says_how_to_ask_again(store):
+    folder = errand(store)
+    s, d = session(folder, {(1, 1): button("Pay €60 and €5 fee", "/shop/book/confirm")})
+    answer_when_asked(folder, "yes")
+    s.ask_owner("Book the table for 4 at 20:00?", "approve")
+    told = s.click(1, 1, "The last button", commits=True).text
+    assert "€60 and €5" in told and "ask_owner again" in told and "with its currency" in told
+    answer_when_asked(folder, "yes")
+    s.ask_owner("Book the table for 4 at 20:00? €60 and a €5 fee.", "approve")
+    s.click(1, 1, "The last button", commits=True)
+    assert d.done == [("click", 1, 1)]
+
+
+def test_the_price_in_a_choice_counts_as_told(store):
+    folder = errand(store)
+    s, d = session(folder, {(1, 1): button("Pay €45", "/shop/book/confirm")})
+    answer_when_asked(folder, "the set menu (€45)")
+    s.ask_owner("The dish is off. Which one?", "choose", ["Set menu (€45)", "Pasta (€18)"])
+    s.click(1, 1, "The last button", commits=True)
+    assert d.done == [("click", 1, 1)]
+
+
+@pytest.mark.parametrize("focus", [field("phone", default=button("Pay €60", "/shop/pay")), button("Pay €60"),
+                                   {"kind": "dialog", "dialog": "Pay €60 now?"}])
+def test_return_and_dialogs_are_held_to_the_price_too(store, focus):
+    folder = errand(store)
+    s, d = session(folder, {(1, 1): focus}, focus=focus)
+    press = (lambda: s.click(1, 1, "OK", commits=True)) if focus["kind"] == "dialog" else (lambda: s.key("Return"))
+    answer_when_asked(folder, "yes")
+    s.ask_owner("Book the table for 4 at 20:00? EUR 48.", "approve")
+    assert "€60, and the owner wasn't told" in press().text and d.done == []
+    answer_when_asked(folder, "yes")
+    s.ask_owner("Book the table for 4 at 20:00? EUR 60.", "approve")
+    press()
+    assert len(d.done) == 1
 
 
 def test_no_means_no(store):
