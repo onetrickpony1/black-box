@@ -32,6 +32,13 @@ def test_a_code_a_blank_line_below_its_words_is_taken_out():
     assert "123456" in text  # a line further down that says nothing about codes keeps its numbers
 
 
+@pytest.mark.parametrize("end", ["", "</head>"])
+def test_a_head_that_is_never_closed_hides_nothing(end):
+    text = mail.html_text("<html><head><title>Example Shop</title><meta charset=utf-8><style>p{color:red}</style>"
+                          f"<script>var a = 1</script>{end}<body><p>Total EUR 12.50</p></body></html>")
+    assert text.split() == ["Total", "EUR", "12.50"]
+
+
 @pytest.fixture
 def two(tmp_path, monkeypatch):
     w = World(tmp_path, monkeypatch, accounts=(OWNER, OTHER))

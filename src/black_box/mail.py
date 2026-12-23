@@ -1127,7 +1127,7 @@ def safe_text(text: str, limit: int = BODY_CHARS) -> str:
 
 
 class _HTMLText(html.parser.HTMLParser):
-    SKIP = frozenset({"script", "style", "head", "title"})
+    SKIP = frozenset({"script", "style", "title"})  # never "head": its end tag may be left out
     BREAK = frozenset({"br", "p", "div", "tr", "li", "h1", "h2", "h3", "h4", "h5", "h6", "table", "ul", "ol",
                        "blockquote", "section", "header", "footer", "center", "hr", "dt", "dd"})
     CELL = frozenset({"td", "th"})  # a cell next to another isn't glued to it ("482913Expires" hides a code)
