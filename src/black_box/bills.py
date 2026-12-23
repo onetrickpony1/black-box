@@ -225,6 +225,7 @@ def _merge(state: dict, e, new: dict, record: dict, known: bool, quiet: bool, to
                 "refs": [], "due": "", "retry": "", "failed": False, "last_warning": False, "state": "open",
                 "closed": "", "by": "", "first": at, "last": at, "reminders": 0, "known": known, "told": [], "tell": {}}
         state["bills"].append(bill)
+    bill["known"] = bill["known"] and known  # a stranger writing about a bill that is real is worth a warning too
     bill["reminders"] += 1
     bill["refs"] = list(dict.fromkeys([*bill["refs"], *new["refs"]]))[:12]
     if at >= bill["last"]:
@@ -343,10 +344,20 @@ def _process(store: Store, todo: dict[str, dict], now: datetime, quiet: bool, co
 
 
 def _met(store: Store, e) -> bool:
-    """Whether the sender's domain wrote to the owner before that day."""
-    domain = e.address.rpartition("@")[2].casefold()
-    day = e.received.date()
-    return any(str(r.get("from", "")).casefold().endswith(domain) for r in
+    """Whether the sender wrote to the owner before that day: someone at the same company, or, where the domain is many
+    people's (gmail.com), that very address."""
+    from .loose_ends import domain, shared
+
+    address, day = e.address.casefold(), e.received.date()
+    site = domain(address.rpartition("@")[2])
+    if "@" not in address or not site:
+        return False
+
+    def same(r: dict) -> bool:
+        other = str(r.get("from", "")).casefold()
+        return other == address or not shared(site) and domain(other.rpartition("@")[2]) == site
+
+    return any(same(r) and not r.get("forged") and not mailreceipts._junk(r.get("labels") or []) for r in
                mail.records_between(store.root, day - timedelta(days=mail.KEPT_DAYS), day - timedelta(days=1)))
 
 
@@ -458,7 +469,9 @@ def found_message(found: list[dict], today: date) -> str:
     """Pressing bills found in older mail."""
     if len(found) == 1:
         return message(found[0], today)
-    lines = [f"- {_line(g, today)}" for g in _grouped(found)]
+    lines = [f"- {_line(g, today)}" + ("" if all(b["known"] for b in g) else
+                                       " (that sender is new to you: check it's real before you pay)")
+             for g in _grouped(found)]
     more = [f"- and {len(lines) - LINES} more"] if len(lines) > LINES else []
     return "\n".join(["💸 Unpaid and pressing, from older mail:", *lines[:LINES], *more, "Paid, not yours, or leave it?"])
 

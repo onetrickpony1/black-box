@@ -78,6 +78,34 @@ def test_a_sender_never_heard_of_comes_with_a_warning_and_important_mail_isnt_to
     assert world.check() == [] and len(bills.listed(world.store)) == 2
 
 
+@pytest.mark.parametrize("before, address, known", [
+    ("friend@gmail.com", "voltix.billing@gmail.com", False), ("voltix.billing@gmail.com", "Voltix.Billing@gmail.com", True),
+    ("news@mynordtel.example", "x@nordtel.example", False), ("news@mail.nordtel.example", "x@nordtel.example", True),
+    ("x@nordtel.example.evil.example", "x@nordtel.example", False), ("sam@shop.co.uk", "x@other.co.uk", False),
+    ("friend@gmail.com", "", False), ("", "", False)])
+def test_only_a_sender_who_wrote_before_comes_without_a_warning(world, before, address, known):
+    world.email("Hello", "Hello", at=NOW - timedelta(days=30), address=before)
+    world.email("Final notice", "EUR 180.00", sender="Voltix", address=address, answer=unpaid(180, company="Voltix"))
+    [text] = world.check()
+    assert ("check it's real before you pay" not in text) is known
+
+
+def test_a_forged_or_junk_email_makes_nobody_known(world):
+    world.email("Hello", "Hello", at=NOW - timedelta(days=30), forged=True)
+    world.email("Hello again", "Hello", at=NOW - timedelta(days=29), labels=["\\Spam"])
+    world.email("Final notice", "EUR 180.00", answer=unpaid(180))
+    assert "check it's real" in world.check()[0]
+
+
+def test_a_stranger_who_writes_about_a_bill_that_is_real_comes_with_a_warning(world):
+    world.email("Welcome", "Hello", at=NOW - timedelta(days=30))
+    world.email("Unpaid invoice", "EUR 48.75", answer=unpaid())
+    assert "check it's real" not in world.check()[0]
+    later = NOW + timedelta(days=2)
+    world.email("Final notice", "EUR 48.75", at=later, address="nordtel@gmail.com", answer=unpaid(last_warning=True))
+    assert "check it's real before you pay" in world.check(later)[0]
+
+
 def test_an_amount_or_number_not_in_the_email_doesnt_count(world):
     world.email("Unpaid invoice", "Please pay.", answer=unpaid(99, refs=["INV-12345"]))
     world.check()
@@ -189,7 +217,8 @@ def test_bills_from_while_the_inbox_couldnt_be_read_are_kept_and_told_in_one_mes
                 answer=unpaid(900, company="Landlord", last_warning=True))
     world.email("Unpaid invoice", "EUR 48.75", at=NOW - timedelta(days=6), answer=unpaid(), **late)
     [text] = world.check()
-    assert "Gym" in text and "Landlord" in text and "Nordtel" not in text
+    assert "Gym (internet), EUR 180.00, last warning (that sender is new to you: check it's real before you pay)\n" in text
+    assert "Landlord (internet), EUR 900.00, last warning\n" in text and "Nordtel" not in text
     assert len(bills.listed(world.store)) == 3 and world.check(NOW + timedelta(minutes=5)) == []
 
 
