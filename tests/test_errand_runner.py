@@ -460,6 +460,34 @@ def test_the_price_in_a_choice_counts_as_told(store):
     assert d.done == [("click", 1, 1)]
 
 
+@pytest.mark.parametrize("question, choices, said, label, held", [
+    ("20:00 for €35, or 21:00 for €50?", ["20:00", "21:00"], "20:00", "Pay €50", True),  # the other one's price
+    ("20:00 for €35, or 21:00 for €50?", ["20:00", "21:00"], "20:00", "Pay €35", True),  # whose is whose isn't known
+    ("19:00 is full. Which time?", ["20:00, €35", "21:00, €50"], "20:00", "Pay €35", False),
+    ("19:00 is full. Which time?", ["20:00, €35", "21:00, €50"], "20:00", "Pay €50", True),
+    ("19:00 is full. Which time?", ["20:00, €35", "21:00, €50"], "the second one", "Pay €50", False),
+    ("20:00 for €35, or 21:00 for €50?", ["20:00, €35", "21:00, €50"], "20:00, €35", "Pay €50", True),
+    ("Which table?", ["Inside", "Terrace, €50"], "inside", "Pay €50", True),
+    ("Which time? €20 deposit for either.", ["20:00", "21:00"], "21:00", "Pay €20.00", False),
+    ("Which time? €20 deposit for either.", ["20:00", "21:00"], "21:00", "Pay €21", True),
+    ("Which time? €20 for either.", ["20:00, 20 euros", "21:00"], "21:00", "Pay €20", False),
+    ("Which time?", ["20:00", "21:00"], "21:00", "Confirm booking", False)])
+def test_only_the_price_of_the_choice_they_picked_counts(store, question, choices, said, label, held):
+    folder = errand(store)
+    s, d = session(folder, {(1, 1): button(label, "/shop/book/confirm")})
+    answer_when_asked(folder, said)
+    assert "They chose" in s.ask_owner(question, "choose", choices).text
+    s = Session(folder, d, s.channel, sleep=s.sleep)  # what was told outlasts a restart
+    reply = s.click(1, 1, "The last button", commits=True).text
+    assert ("wasn't told that amount" in reply) == held and (d.done == []) == held
+
+
+@pytest.mark.parametrize("said, choice", [("the 20:00", "20:00, €35"), ("20:00 🙂", "20:00, €35"), ("20:00?", ""),
+                                          ("20:00, €35", "20:00, €35"), ("20:00, €50", ""), ("terrace", "")])
+def test_a_choice_is_named_without_its_price_too(said, choice):
+    assert picked(said, ["20:00, €35", "21:00, €50", "Terrace €10", "Terrace €20"]) == choice
+
+
 @pytest.mark.parametrize("focus", [field("phone", default=button("Pay €60", "/shop/pay")), button("Pay €60"),
                                    {"kind": "dialog", "dialog": "Pay €60 now?"}])
 def test_return_and_dialogs_are_held_to_the_price_too(store, focus):

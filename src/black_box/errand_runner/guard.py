@@ -174,6 +174,25 @@ def unnamed_price(label: str, told: str) -> str:
     return " and ".join(dict.fromkeys(unnamed))
 
 
+def told_with(question: str, choices: list[str], choice: str) -> str:
+    """Where the price of the choice they picked stands: in the choice, or else in the question when that has one amount
+    for all of them. "" when it isn't clear which amount is whose: another choice's price was never agreed to."""
+    if _amounts(choice):
+        return choice
+    named = [ways for text in (question, *choices) for ways in _amounts(text)]
+    one = all(len(ways) == 1 and ways[0][1] == named[0][0][1] and ways[0][2] & named[0][0][2] for ways in named)
+    return question if one else ""
+
+
+def without_amounts(text: str) -> str:
+    """"20:00, €35" as "20:00, "."""
+    text = " ".join(text.split())
+    for ways in _amounts(text):
+        if len(ways) == 1:
+            text = text.replace(ways[0][0], " ", 1)
+    return text
+
+
 def shown_on(probe: dict | None) -> str:
     """All that is written on what is pressed: its label, a dialog's words, what is inside a frame."""
     probe = probe or {}
@@ -323,8 +342,9 @@ class Approvals:
     def __init__(self, items: list[dict] | None = None):
         self.items = list(items or [])
 
-    def grant(self, question: str, answer: str, now: float) -> dict:
-        item = {"question": question, "answer": answer, "at": now, "uses": 0}
+    def grant(self, question: str, answer: str, now: float, told: str | None = None) -> dict:
+        """told is where the price they agreed to stands, when that isn't simply the question."""
+        item = {"question": question, "answer": answer, "told": question if told is None else told, "at": now, "uses": 0}
         self.items.append(item)
         return item
 

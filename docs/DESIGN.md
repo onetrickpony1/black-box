@@ -593,9 +593,11 @@ and, for a delivery errand, the parcels black-box knows from the mail. The model
 - *An approval ends* as soon as the errand asks the owner anything else, whatever the answer, when it reads a message from
   them, and when it types something or opens a page. A yes that comes together with a message allows nothing. The errand
   is told so each time, and it is saved at once, so a restarted session doesn't bring it back.
-- *The price.* A yes covers only the amounts the owner was told: every price on the button has to be in the question or
-  the choice, in the same currency. A time, a date, a number of people or any other number without a currency isn't one,
-  and "for 4 EUR 20" is too unclear to count. Otherwise it is refused, and the errand asks again.
+- *The price.* A yes covers only the amounts the owner was told: every price on the button has to be in the question, in
+  the same currency. Of several choices, only the price in the one they picked counts. When that names none, an amount in
+  the question counts if it is the only one named; with several, it isn't clear whose is whose, and none does.
+  A time, a date, a number of people or any other number without a currency isn't an amount, and "for 4 EUR 20" is too
+  unclear to count. Otherwise it is refused, and the errand asks again.
 - *Ticked extras.* Even with a yes, a final click whose form still has an
   opt-in or upsell ticked is refused until it is unticked (or the model says the owner asked for it).
 - *Never typed:* anything that passes the Luhn check as a card number, anywhere; nothing at all into a password

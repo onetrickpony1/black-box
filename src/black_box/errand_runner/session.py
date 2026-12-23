@@ -122,8 +122,11 @@ def picked(text: str, choices: list[str]) -> str:
     if len(words) == 1 and words[0] in ORDINALS and ORDINALS[words[0]] < len(choices) and \
             words[0] not in {w for c in choices for w in _words(c)}:
         return "" if _doubtful(text) else choices[ORDINALS[words[0]]]
-    named = [c for c in dict.fromkeys(choices)
-             if words == [w for w in _words(c) if w not in FILLER] and not _doubtful(text, c)]
+
+    def naming(short) -> list[str]:
+        return [c for c in dict.fromkeys(choices)
+                if words == [w for w in _words(short(c)) if w not in FILLER] and not _doubtful(text, short(c))]
+    named = naming(str) or naming(guard.without_amounts)  # "20:00" is enough for "20:00, €35"
     if len(named) > 1:  # "Menu C" and "Menu C+" have the same words: only the symbols tell them apart
         named = [c for c in named if _symbols(c) == _symbols(text)]
     return named[0] if len(named) == 1 else ""
@@ -397,11 +400,11 @@ class Session:
         """The owner's yes is to the price they were told. A button with another one on it ("Pay €48.00"), or with one
         they never heard, needs a new yes."""
         yes = self.approvals.live(self.clock()) or {}
-        price = guard.unnamed_price(guard.shown_on(probe), f"{yes.get('question', '')} | {yes.get('answer', '')}")
+        price = guard.unnamed_price(guard.shown_on(probe), str(yes.get("told") or ""))
         if not price:
             return ""
         self._end_yes()
-        return (f"Refused: the button says {price}, and the owner wasn't told that amount. ask_owner again (kind "
+        return (f"Refused: the button says {price}, and the owner wasn't told that amount for this step. ask_owner again (kind "
                 "'approve') with what it really costs, before this step. Write each amount with its currency right "
                 "before it, as in \"€12.50\": a number without one, or in another currency, doesn't count.")
 
@@ -652,7 +655,8 @@ class Session:
             return (f"The owner answered {said!r}, but they sent a message as well (below), so that doesn't allow anything "
                     "final: act on the message, and before any final step ask_owner(kind='approve') again, with the "
                     "details as they are then.")
-        self.approvals.grant(question, choice or said, self.clock())
+        self.approvals.grant(question, choice or said, self.clock(),
+                             guard.told_with(question, choices, choice) if choice else None)
         picked_text = f" They chose: {choice}." if choice else ""
         if self.dry_run:
             return (f"The owner answered {said!r}.{picked_text} If your question was about something before the "
