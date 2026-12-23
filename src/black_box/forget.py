@@ -17,7 +17,9 @@ in its head and write it back.
 
 from __future__ import annotations
 
+import csv
 import difflib
+import io
 import json
 import os
 import re
@@ -49,6 +51,12 @@ UNITS = {"s": 1, "sec": 1, "secs": 1, "second": 1, "seconds": 1, "m": 60, "min":
          "days": 86400, "w": 604800, "week": 604800, "weeks": 604800}
 FILLER = {"the", "last", "past", "and", "of", "everything", "from", "in"}
 HOW = "Say how long, such as `!forget 10 minutes`, `!forget 2 hours` or `!forget today`."
+LEDGER = "receipts/receipts.csv"
+BY_HAND = "Kept what changed by hand"
+BULLET = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+)?(?:\[[ xX]\]\s*)?(?:\d{4}-\d{2}-\d{2}:\s)?")  # what a line starts with
+LINKS = re.compile(r"\[\[[^\]]*\]\]")
+DAY = re.compile(r"## \d{4}-\d{2}-\d{2}")
+FIELD = re.compile(r"[a-z_]+: |# ")
 JOURNAL = re.compile(r"journal/\d{4}/\d{2}/(\d{4}-\d{2}-\d{2})\.md")
 
 
@@ -87,7 +95,7 @@ def when(at: datetime, now: datetime) -> str:
 
 def changed_at(path: Path) -> datetime:
     """When the file last changed here. Not its modified time: a copied photo brings an old one along."""
-    return datetime.fromtimestamp(path.stat().st_ctime)
+    return datetime.fromtimestamp(path.lstat().st_ctime)
 
 
 @dataclass
@@ -348,14 +356,129 @@ def _write(store: Store, path: str, data: bytes) -> None:
         fh.write(data)
 
 
-def before(old: str, new: str) -> str:
-    """`new` without what was added to `old` or changed in it since. Lines deleted since stay deleted."""
+def before(old: str, *since: str) -> str:
+    """What is left of `old`, given each version of the file since: what was added goes, what was changed goes back, and
+    what was deleted stays deleted. Followed version by version, a line that went in one filing isn't taken for the line
+    that another filing put in its place."""
+    first = old.splitlines(keepends=True)
+    now: list[tuple[str, int | None]] = [(line, n) for n, line in enumerate(first)]  # and which line of old it is
+    gone: dict[str, list[int]] = {}
+    for text in since:
+        step: list[tuple[str, int | None]] = [(line, None) for line in text.splitlines(keepends=True)]
+        for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, [line for line, _ in now], [line for line, _ in step],
+                                                           autojunk=False).get_opcodes():
+            free = list(range(j1, j2))
+            for i in range(i1, i2):
+                line, n = now[i]
+                if tag == "equal":
+                    j = j1 + i - i1
+                else:
+                    like = [(_ratio(line, step[j][0]), -j) for j in free if _alike(line, step[j][0])]
+                    j = -max(like)[1] if like else None
+                if j is None:
+                    if n is not None:
+                        gone.setdefault(line, []).append(n)
+                    continue
+                free.remove(j)
+                step[j] = (step[j][0], n)
+        for j, (line, n) in enumerate(step):
+            if n is None and gone.get(line):  # it only moved, or was brought back
+                step[j] = (line, gone[line].pop(0))
+        now = step
+    return "".join(first[n] for n in sorted(n for _, n in now if n is not None))
+
+
+def _state_before(old: str, new: str) -> str:
+    """The same for a file of settings or state: any line in the place of another is that one changed."""
     a, b = old.splitlines(keepends=True), new.splitlines(keepends=True)
-    out: list[str] = []
-    for tag, i1, i2, _, _ in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
-        if tag in ("equal", "replace"):
-            out += a[i1:i2]
-    return "".join(out)
+    return "".join("".join(a[i1:i2]) for tag, i1, i2, _, _ in difflib.SequenceMatcher(None, a, b, autojunk=False)
+                   .get_opcodes() if tag in ("equal", "replace"))
+
+
+def _ratio(a: str, b: str) -> float:
+    return difflib.SequenceMatcher(None, a, b, autojunk=False).ratio()
+
+
+def _alike(old: str, new: str) -> bool:
+    """Whether a line is clearly another one changed: ticked off, corrected, added to, or with its link elsewhere."""
+    if (top := FIELD.match(old)) and new.startswith(top[0]):
+        return True  # a field at the top of a note, or its title
+    if DAY.match(old) or DAY.match(new):
+        return old == new
+    a, b = (" ".join(LINKS.sub("", BULLET.sub("", line)).casefold().split()) for line in (old, new))
+    if a == b:
+        return bool(old.strip())
+    if not a or not b:
+        return False
+    one, two = re.findall(r"\w+", a), re.findall(r"\w+", b)
+    if min(len(one), len(two)) < 3 and (  # few words, or a language that doesn't part them
+            _ratio(a, b) > 0.7 or re.search(rf"(?<![a-z]){re.escape(a)}(?![a-z])", b)):
+        return True
+    same = sum(m.size for m in difflib.SequenceMatcher(None, one, two, autojunk=False).get_matching_blocks())
+    return bool(same) and (same == len(one) or same / (len(one) + len(two)) > 0.3)
+
+
+@dataclass
+class Past:
+    """What became of each file since the last commit before the stretch, by its path then."""
+    now_at: dict[str, str] = field(default_factory=dict)  # where one that moved is now, "" for one that was deleted
+    blobs: dict[str, list[str]] = field(default_factory=dict)  # what git calls each version of it since
+    new: set[str] = field(default_factory=set)  # paths where another file is now, made since or moved there
+
+
+def _past(store: Store, base: str) -> Past:
+    """Follows the files through each commit since. The end result alone doesn't tell a file that moved from one that was
+    deleted and filed again, but the commits do: a move takes it away and puts it back in one."""
+    past = Past()
+    here: dict[str, str] = {}  # a path now -> the path it had then, "" for a new file
+    gone: dict[str, tuple[str, str]] = {}  # the same for what was deleted, with its blob
+    subject, changes = "", []
+
+    def end() -> None:
+        put = {path: new for status, _, new, path in changes if status == "A"}
+        to = REFILED.fullmatch(subject)
+        taken, moves = {to[2]} if to else set(), {}
+        for status, blob, _, path in changes:
+            if status != "D":
+                continue
+            was = here.pop(path, path)
+            name = path.rpartition("/")[2]
+            there = to[2] if to and path == to[1] and to[2] in put else next(
+                (p for p, b in put.items() if b == blob and p not in taken), "") or next(  # or moved by hand and edited
+                (p for p in put if p.endswith("/" + name) and p not in taken and p not in subject), "")
+            taken.add(there)
+            here[path] = ""
+            if there:
+                moves[there] = was
+            else:
+                gone[path] = (was, blob)
+            if was:
+                past.now_at[was] = there
+        for status, _, blob, path in changes:
+            if status == "A":
+                was = moves.get(path, "")
+                if path in gone and not was and (subject.startswith("Brought back ")
+                                                 or subject == BY_HAND and gone[path][1] == blob):
+                    was = gone.pop(path)[0]
+                here[path] = was
+                if was:
+                    past.now_at[was] = path
+            if status != "D" and (was := here.get(path, path)):
+                past.blobs.setdefault(was, []).append(blob)
+
+    tokens = iter(store._git("log", "--reverse", "--raw", "--no-renames", "--no-abbrev", "-z", "--format=>%s",
+                             f"{base}..HEAD").stdout.split("\0"))
+    for token in tokens:
+        token = token.lstrip("\n")
+        if token.startswith(">"):
+            end()
+            subject, changes = token[1:], []
+        elif token.startswith(":"):
+            _, _, old, new, status = token.split()
+            changes.append((status[0], old, new, next(tokens)))
+    end()
+    past.new = {path for path, was in here.items() if was != path and (store.root / path).exists()}
+    return past
 
 
 def _files(store: Store, report: Report) -> list[date]:
@@ -364,10 +487,11 @@ def _files(store: Store, report: Report) -> list[date]:
     base = _base(store, report.start)
     at = [""]  # the file it is busy with
     try:
-        store.commit("Kept what changed by hand")  # so the history has all of it, should this fail or be cut off
+        store.commit(BY_HAND)  # so the history has all of it, should this fail or be cut off
     except subprocess.CalledProcessError as exc:
         raise FilingError(f"git couldn't note how the data folder is now, so nothing was forgotten: "
                           f"{exc.stderr.strip()[-200:]}") from exc
+    whole = store._git("rev-parse", "--short=12", "HEAD").stdout.strip()
     try:
         return _take_out(store, report, base, at)
     except BaseException as exc:
@@ -376,13 +500,13 @@ def _files(store: Store, report: Report) -> list[date]:
         except (OSError, subprocess.CalledProcessError):
             raise FilingError(f"that stopped halfway at {_readable(at[0]) or 'the start'}, and I couldn't put the data "
                               "folder back. Nothing is lost, as its history still has everything. Run "
-                              f"`git -C {store.root} reset --hard` on the computer, then send it again") from exc
+                              f"`git -C {store.root} checkout {whole} -- .` on the computer, then send it again") from exc
         if not isinstance(exc, Exception):
             raise
         what = f"{_readable(at[0])} couldn't be done" if at[0] else "it couldn't be done"
-        raise FilingError(f"{what} ({type(exc).__name__}: {exc}), so nothing was forgotten: everything is as it was. Send "
-                          "it again for a slightly longer time, and if it stops there again, look at that file on the "
-                          "computer") from exc
+        raise FilingError(f"{what} ({type(exc).__name__}: {exc}), so nothing was forgotten: everything is as it was. "
+                          "Send it again for a slightly longer time, and if it stops there again, look at that file on "
+                          "the computer") from exc
 
 
 def _put_back(store: Store, base: str) -> None:
@@ -398,22 +522,21 @@ def _take_out(store: Store, report: Report, base: str, at: list[str]) -> list[da
     start = report.start
     store._git("add", "-A")
     out = store._git("diff", "--cached", "--raw", "--no-renames", "--no-abbrev", "-z", base).stdout.split("\0")
-    changes = [(meta.split()[4], meta.split()[2], meta.split()[3], path) for meta, path in zip(out[::2], out[1::2])]
-    added = {new for status, _, new, _ in changes if status == "A"}  # by content, for a file that only moved
-    moved = dict(m.groups() for m in map(REFILED.fullmatch, store._git(
-        "log", "--reverse", "--format=%s", f"{base}..HEAD").stdout.splitlines()) if m)
+    past = _past(store, base)
+    changes = [(meta.split()[4][0], path) for meta, path in zip(out[::2], out[1::2])]
+    changes += [("M", path) for path in sorted(past.new - {path for _, path in changes})]  # the same, but filed again
+    changes += [("D", path) for path in sorted(past.new) if past.now_at.get(path)]  # what was there is elsewhere now
+    changes.sort(key=lambda change: change[0] != "D")  # first, while what moved is still where it went
     pages: list[date] = []
     back: list[tuple[str, bytes]] = []
-    for status, old, new, path in changes:
+    for status, path in changes:
         at[0], file = path, store.root / path
         if path in KEEP or path.startswith(".claude/"):
             continue
         if status == "D":
-            to = moved.get(path, "")
-            while to in moved:
-                to = moved[to]
-            if old in added or (to and (store.root / to).exists()):  # only moved since: back where it was
-                back.append((path, _show(store, base, path)))
+            to = store.root / past.now_at.get(path, "")
+            if to != store.root and to.exists() and changed_at(to) >= start:  # only moved since: back where it was
+                back.append((path, _left(store, path, _show(store, base, path), past)))
             continue
         if changed_at(file) < start:
             continue  # edited by hand before the stretch, and only committed since
@@ -436,7 +559,9 @@ def _take_out(store: Store, report: Report, base: str, at: list[str]) -> list[da
         elif path == loose_ends.FILE:
             _write(store, path, loose_ends.without(file.read_text(encoding="utf-8"), (was or b"").decode("utf-8"),
                                                    lambda t: _since(t, report.start)).encode("utf-8"))
-        elif was is None:
+        elif path == LEDGER and was is not None:
+            _ledger(store, was, past)
+        elif was is None or path in past.new:
             file.unlink()
             _tidy(store, file.parent)
             top = path.split("/")[0]
@@ -450,17 +575,42 @@ def _take_out(store: Store, report: Report, base: str, at: list[str]) -> list[da
                                  "subscriptions.json", "owed.json"):
             _write(store, path, was)
         else:
-            try:
-                kept = before(was.decode("utf-8"), file.read_text(encoding="utf-8")).encode("utf-8")
-            except UnicodeDecodeError:
-                kept = was
-            _write(store, path, kept)
+            _write(store, path, _left(store, path, was, past))
     at[0] = ""
     for path, data in back:  # after the deletions: the place it moved to is free again
         if not (store.root / path).exists():
             _write(store, path, data)
     _history(store, base)
     return sorted(pages)
+
+
+def _left(store: Store, path: str, was: bytes, past: Past) -> bytes:
+    """A file from before the stretch without what was added or changed in it since."""
+    try:
+        since = [store._git("cat-file", "blob", blob, raw=True).stdout.decode("utf-8")
+                 for blob in past.blobs.get(path, [])]
+        if path.endswith((".json", ".jsonl")) and since:
+            return _state_before(was.decode("utf-8"), since[-1]).encode("utf-8")
+        return before(was.decode("utf-8"), *since).encode("utf-8")
+    except UnicodeDecodeError:  # a picture
+        return was
+
+
+def _ledger(store: Store, was: bytes, past: Past) -> None:
+    """The receipts of before, as they were, less those deleted since. A row goes by its receipt, not by its place."""
+    old: dict[str, list[dict]] = {}
+    rows = list(csv.DictReader(io.StringIO(was.decode("utf-8"), newline="")))
+    for row in rows:
+        old.setdefault(row.get("file") or str(row), []).append(row)
+    kept = []
+    for row in store.ledger():
+        file = row.get("file") or str(row)
+        if old.get(file) and file not in past.new:
+            kept.append(old[file].pop(0))
+    if kept == rows:
+        _write(store, LEDGER, was)  # to the letter
+    else:
+        store._write_ledger(kept)
 
 
 def _tidy(store: Store, folder: Path) -> None:

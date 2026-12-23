@@ -1010,7 +1010,8 @@ timer is held off meanwhile. In order:
 - **The stretch** goes into `forgotten.json` in the config folder: from when to when, nothing else. The senses and the
   mail check leave out what falls in one, so the browser, the shell, Claude's transcripts and Gmail don't bring it back.
 - **The data folder**: compared with the last commit before it. New files go; changed ones go back, line by line, but
-  a line or file deleted since stays deleted; one only moved goes back. Mail, day records, reminders and suggestions
+  a line or file deleted since stays deleted; one only moved goes back. Which is which comes from the commits since, one
+  by one: a fact deleted and another one added are two of them. In the ledger a row goes by its receipt. Mail, day records, reminders and suggestions
   lose the entries from that time and keep the rest as it is now. `AGENTS.md` and the settings stay. Then everything
   after that commit becomes one new commit, and the old ones are pruned from git, with any `origin` that a restored
   backup left; a branch made by hand goes back to before the time. It is all or nothing: what isn't

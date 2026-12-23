@@ -172,9 +172,10 @@ def test_what_cant_be_put_back_still_loses_nothing(store, ago, monkeypatch):
         raise OSError("no space left")
     monkeypatch.setattr(forget, "_history", broken)
     monkeypatch.setattr(forget, "_put_back", broken)
-    with pytest.raises(FilingError, match="reset --hard"):
+    with pytest.raises(FilingError, match="its history still has everything") as told:
         go(store)
-    store._git("reset", "--hard")
+    store.commit("something filed before the owner sees it")
+    subprocess.run(re.search(r"`(.*)`", str(told.value))[1].split(), check=True)
     assert SECRET in (store.root / "facts.md").read_text()
 
 
@@ -236,6 +237,112 @@ def test_deleted_things_never_come_back(store, ago):
     assert not (store.root / "notes/old-secret.md").exists() and not (store.root / "notes/old-secret-too.md").exists()
     rules = (store.root / "rules.md").read_text()
     assert "Gym" in rules and "Bolt" not in rules
+
+
+def test_a_deleted_fact_doesnt_come_back_for_another_in_its_place(store, ago):
+    with ago(200):
+        store.remember("The gate code sheet is with Maria")
+    with ago(5):
+        store.forget("facts.md", "gate code")
+        store.remember("The gate code sheet is with Anton")  # nearly the same words, but a filing of its own
+    go(store)
+    facts = (store.root / "facts.md").read_text()
+    assert "gate code" not in facts and "blue box" in facts
+
+
+def test_a_deleted_receipt_doesnt_come_back(store, ago, tmp_path):
+    photo = tmp_path / "photo.jpg"
+    photo.write_bytes(b"a photo")
+    with ago(200):
+        wrong = store.file_receipt(str(photo), "Corner Cafe", "2026-12-12", 45).path
+        same = store.file_receipt("", "Barber", "2026-12-11", 12).path
+        kept = store.file_receipt("", "Bakery", "2026-12-10", 3, category="food").path
+        plan = store.file_doc(str(photo), "other", "Plan").path
+    with ago(5):
+        store.forget(wrong)
+        store.file_receipt(str(photo), "Corner Cafe", "2026-12-12", 4.5)
+        store.forget(same)
+        store.file_receipt("", "Barber", "2026-12-11", 12)  # under the very same name
+        store.forget(plan)
+        store.file_doc(str(photo), "other", "Another plan")
+        store.recategorise(kept, "treats")
+    go(store)
+    assert [(r["merchant"], r["category"]) for r in store.ledger()] == [("Bakery", "food")]
+    assert [p.name for p in (store.root / "receipts").rglob("*.*") if p.name != ".keep"].count("receipts.csv") == 1
+    assert sorted(store.rel(p) for p in (store.root / "receipts/2026").rglob("*.*")) == [kept]
+    assert not list((store.root / "docs/other").glob("*"))
+
+
+def test_what_was_deleted_and_brought_back_in_that_time_stays(store, ago, tmp_path):
+    (tmp_path / "photo.jpg").write_bytes(b"a photo")
+    with ago(200):
+        path = store.file_receipt(str(tmp_path / "photo.jpg"), "Corner Cafe", "2026-12-12", 4.5).path
+        store.remember("Likes jazz", about="people/sam")
+        store.remember("Owns a bike", about="people/sam")
+    was = snapshot(store.root)
+    with ago(5):
+        store.forget(path)
+        store.unforget(path)
+        store.forget("people/sam.md")
+        store.unforget("people/sam.md")
+        store.forget("facts.md", "blue box")
+        store.unforget("facts.md")
+        (store.root / "rules.md").rename(tmp_path / "rules.md")
+        store.commit("by hand")
+        (tmp_path / "rules.md").rename(store.root / "rules.md")
+    go(store)
+    assert snapshot(store.root) == was
+
+
+def test_a_note_that_moved_comes_back_without_what_was_deleted_from_it(store, ago):
+    with ago(200):
+        note = store.file_note("notes", "Bike", "Red one\nThe lock's code is on the shelf").path
+        store.remember("Has three gears", about=note[:-3])
+    was = snapshot(store.root)
+    with ago(5):
+        there = store.refile(note, "things").path
+        store.forget(there, "lock's code")
+        store.file_note("things", "Bike", f"Lent for the {SECRET}")
+        store.file_note("notes", "Bike", f"another {SECRET}")  # something else where it was
+    go(store)
+    assert (store.root / note).read_text() == was[Path(note)].decode().replace("The lock's code is on the shelf\n", "")
+    assert not list((store.root / "things").glob("*.md")) and SECRET.encode() not in everything(store.root)
+    assert (store.root / "facts.md").read_bytes() == was[Path("facts.md")]  # its link leads there again
+
+
+def test_a_note_that_moved_comes_back_whichever_folder_it_went_to(store, ago):
+    with ago(200):
+        first, last = (store.file_note(kind, "Bike", "Red one").path for kind in ("lists", "things"))
+    was = snapshot(store.root)
+    with ago(5):
+        store.refile(first, "projects")
+        store.refile(last, "notes")
+    go(store)
+    assert snapshot(store.root) == was
+
+
+def test_a_note_moved_and_edited_by_hand_isnt_lost(store, ago):
+    with ago(200):
+        note = store.file_note("notes", "Bike", "Red one").path
+    was = snapshot(store.root)
+    (store.root / note).rename(store.root / "things/bike.md")
+    with (store.root / "things/bike.md").open("a") as fh:
+        fh.write(f"Lent for the {SECRET}\n")
+    go(store)
+    assert snapshot(store.root) == was
+
+
+def test_a_file_moved_by_hand_goes_back_or_stays_by_when_that_was(store, ago, monkeypatch):
+    with ago(200):
+        for name in ("One", "Two"):
+            store.file_note("notes", name, f"note {name}")
+    earlier = store.root / "projects/one.md"
+    (store.root / "notes/one.md").rename(earlier)
+    (store.root / "notes/two.md").rename(store.root / "projects/two.md")
+    monkeypatch.setattr(forget, "changed_at", lambda p: NOW - timedelta(minutes=60 if p == earlier else 1))
+    go(store)
+    assert earlier.exists() and not (store.root / "notes/one.md").exists()
+    assert (store.root / "notes/two.md").exists() and not (store.root / "projects/two.md").exists()
 
 
 def test_a_note_moved_in_that_time_goes_back(store, ago):
@@ -556,6 +663,30 @@ def test_mail_from_then_that_arrives_late_is_not_filed(store):
 def test_lines_changed_go_back_and_lines_deleted_stay_deleted():
     assert before("a\nb\nc\n", "a\nc\nnew\n") == "a\nc\n"
     assert before("a\nb\nc\n", "a\nB!\nc\n") == "a\nb\nc\n"
+
+
+@pytest.mark.parametrize("old, new, changed", [
+    ("- [ ] milk", "- [x] milk", True),
+    ("- [ ] milk", "- [ ] oat milk, two of them", True),
+    ("- [ ] milk", "- [ ] batteries", False),
+    ("- [ ] car", "- [ ] carpet cleaner for the hall", False),
+    ("买牛奶", "买牛奶和面包", True),
+    ("买牛奶", "修自行车", False),
+    ("- 2026-12-01: Likes jazz ([[people/sam]])", "- 2026-12-01: Likes jazz ([[projects/the-band-of-sam]])", True),
+    ("- 2026-12-01: The gate code sheet is with Maria", "- 2026-12-01: Buy a ladder", False),
+    ("The plumber comes on Monday at nine", "The plumber comes on Friday at nine", True),
+    ('title: "Bike"', 'title: "The one in the shed"', True),
+    ("## 2026-12-01", "## 2026-12-02", False)])
+def test_a_changed_line_is_told_from_another_one(old, new, changed):
+    assert before(f"top\n{old}\nend\n", f"top\n{new}\nend\n") == (f"top\n{old}\nend\n" if changed else "top\nend\n")
+
+
+def test_lines_are_followed_through_every_version():
+    old = "- [ ] milk\n- [ ] eggs\n"
+    assert before(old, "- [ ] eggs\n", "- [ ] milk chocolate\n- [ ] eggs\n") == "- [ ] eggs\n"  # deleted, then another
+    assert before(old, "- [x] milk\n- [ ] eggs\n", "- [ ] eggs\n", "- [x] milk\n- [ ] eggs\n") == old  # and brought back
+    assert before(old, "- [ ] eggs\n- [ ] milk\n") == old  # only in another order
+    assert before(old, "") == "" and before(old) == old
 
 
 def test_the_command_and_who_may_run_it(store, ago, monkeypatch, capsys):
