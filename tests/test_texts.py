@@ -78,6 +78,41 @@ def test_most_people_are_written_to_only_after_a_yes_to_the_exact_text(store, ph
     assert phone.sent == [(LUKE, "🤖 Alex's assistant: Alex is late")] and "Sent to Luke" in done["done"]
 
 
+def test_the_question_shows_what_is_sent_markdown_and_all(store, phone):
+    text = "Sign up with [the form](https://forms.example/x_1) *today*, <b>4_5</b> `or` not"
+    ask(store, phone, "Luke", text)
+    assert phone.chat == ["💬 To Luke: \"🤖 Alex's assistant: Sign up with \\[the form\\](https://forms.example/x_1) "
+                          "\\*today\\*, <\u2060b>4_5<\u2060/b> \\`or\\` not\" Send it? (yes / no)"]
+    yes(store, phone, NOW + timedelta(minutes=1))
+    assert phone.sent == [(LUKE, f"🤖 Alex's assistant: {text}")]
+
+
+def test_nothing_invisible_is_in_a_message_or_a_name(store, phone, monkeypatch):
+    turned = "Pay\u202e 05 \u2066euro\u2069 \u200bnow\u00ad\U000e0041\ufeff"
+    monkeypatch.setitem(PEOPLE[1], "name", "Lu\u200bke\u202e")
+    ask(store, phone, "Luke", turned)
+    yes(store, phone, NOW + timedelta(minutes=1))
+    assert phone.sent == [(LUKE, "🤖 Alex's assistant: Pay 05 euro now")]
+    assert phone.chat == ["💬 To Luke: \"🤖 Alex's assistant: Pay 05 euro now\" Send it? (yes / no)"]
+    with pytest.raises(FilingError, match="password"):
+        ask(store, phone, "Luke", "the pass\u200bword is hunter2-Xk9!pq")
+
+
+def test_a_long_message_full_of_signs_is_shown_to_its_end(store, phone):
+    ask(store, phone, "Luke", "*" * 690 + " the end")
+    assert phone.chat[-1].endswith(' the end" Send it? (yes / no)')
+    yes(store, phone, NOW + timedelta(minutes=1))
+    assert phone.sent[0][1].endswith(" the end")
+
+
+def test_a_reply_to_a_question_with_signs_in_it_is_still_a_yes_to_that_one(store, phone):
+    ask(store, phone, "Luke", "See [this](https://a.example/x) *now*")
+    ask(store, phone, "Ana", "Two")
+    sid = next(i["id"] for i in suggestions._load(store) if i["data"]["name"] == "Luke")
+    yes(store, phone, NOW + timedelta(minutes=1), f"[The user is replying to your message: «{phone.chat[0]}»]\nyes", sid)
+    assert [who for who, _ in phone.sent] == [LUKE]
+
+
 def test_the_chat_cannot_say_yes_for_the_owner(store, phone):
     ask(store, phone, "Luke", "Does Friday work?")
     sid = suggestions.pending(store, NOW)[0]["id"]

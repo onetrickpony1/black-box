@@ -1031,7 +1031,7 @@ histories.
 
 Messages to people (`texts.py`) go through signal-cli, an unofficial program, as a linked device of the owner's own
 account; Signal has no device that can only send. The label at the start, the yes to the exact text (posted by the code,
-not by Claude, and checked by `consent.py` as for an email) and `signal_without_asking` (config.toml, so out of the chat's reach) are enforced in code. The minute tick
+not by Claude, with its Markdown escaped and nothing invisible in it, and checked by `consent.py` as for an email) and `signal_without_asking` (config.toml, so out of the chat's reach) are enforced in code. The minute tick
 fetches what came in only while an answer is awaited (24 hours after a message, until the owner writes to that person
 themselves), else every six hours to empty the queue, and drops the rest in memory. For the people in `signal_remember` what they and the owner write to each other is kept for 7
 days in `signal-kept.json` in the config folder (so in no backup, search or journal), and `messages_with` gives it to the

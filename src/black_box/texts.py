@@ -247,7 +247,7 @@ def _name(c: dict) -> str:
     profile = c.get("profile") if isinstance(c.get("profile"), dict) else {}
     pair = lambda d: " ".join(str(d.get(k) or "") for k in ("givenName", "familyName")).strip()
     nick = " ".join(str(c.get(k) or "") for k in ("nickName", "nickGivenName", "nickFamilyName")).strip()
-    return " ".join((nick or str(c.get("name") or "") or pair(c) or pair(profile)).split())
+    return _visible(nick or str(c.get("name") or "") or pair(c) or pair(profile))
 
 
 def _id(c: dict) -> str:
@@ -321,9 +321,14 @@ def label(cfg: Config) -> str:
         "owner of this number: "
 
 
+def _visible(text: str) -> str:
+    """The text on one line, without what doesn't show: characters that turn its direction round, hide or join."""
+    return " ".join("".join(c for c in " ".join(text.split()) if unicodedata.category(c) not in ("Cc", "Cf")).split())
+
+
 def _clean(text: str, cfg: Config) -> str:
-    """The message as it goes out, on one line, so the owner is shown exactly what is sent."""
-    text = " ".join(str(text or "").split())
+    """The message as it goes out, on one line with nothing invisible in it, so the owner is shown exactly what is sent."""
+    text = _visible(str(text or ""))
     if text.startswith(label(cfg).strip()):
         text = text[len(label(cfg).strip()):].strip()
     if not text:
@@ -339,6 +344,7 @@ def message(store: Store, to: str, text: str, send: Callable[[str], bool], now: 
     """Writes to someone for the owner: at once to those in signal_without_asking, else after a yes. Returns what to
     tell the chat."""
     from . import suggestions
+    from .outbox import shown
 
     given, now, cfg = now, now or datetime.now(), load_config()
     _asked(now)
@@ -353,9 +359,10 @@ def message(store: Store, to: str, text: str, send: Callable[[str], bool], now: 
         _deliver(who["id"], who["name"], full, now)
         return f"Sent to {who['name']}: \"{full}\". Say so in a few words. What they answer is posted here by itself."
     suggestions.close_about(store, lambda i: i.get("action") == ACTION and (i.get("data") or {}).get("id") == who["id"], now)
-    item = suggestions.add(store, ACTION, f"💬 To {who['name']}: \"{full}\" Send it? (yes / no)",
+    # what is posted is Markdown: escaped, so they read the text that is kept and sent, with every address in it
+    item = suggestions.add(store, ACTION, shown(f"💬 To {who['name']}: \"{full}\" Send it? (yes / no)"),
                            {"id": who["id"], "name": who["name"], "text": full}, f"signal|{uuid.uuid4().hex}", now=now,
-                           expires=now + ASK_FOR, source="chat")
+                           expires=now + ASK_FOR, source="chat", whole=True)
     if item is None or not suggestions.push_new(store, send, given, only=item["id"]):
         if item:
             suggestions.withdraw(store, item["id"])
