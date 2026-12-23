@@ -186,6 +186,23 @@ def test_the_tools_are_there_from_the_start(box, capsys):
     assert "Already there" in capsys.readouterr().out
 
 
+def test_a_mistake_in_the_settings_stops_only_the_tools_that_need_one(box, tmp_path):
+    path = tmp_path / "config" / "config.toml"
+    path.write_text('drive_dir = "~/x\n', encoding="utf-8")
+    assert "Reminder set for" in call(box, "remind", when=WHEN, text="Call the bank")
+    assert "Barber" in str(call(box, "file_receipt", merchant="Barber", date=str(TODAY), total=12.5) and box.ledger())
+    call(box, "file_note", kind="people", title="Luke", body="New job at the bakery")
+    hits = call(box, "search", query="bakery")
+    assert "people/luke.md" in [h["path"] for h in hits] and "config.toml can't be read" in hits[-1]["snippet"]
+    assert "people/luke.md" in [h["path"] for h in call(box, "search", query="bakery", kinds=["people"])]
+    server = build(box.root)
+    for name, args in (("find_file", {"name": "thesis"}), ("search", {"query": "thesis", "kinds": ["drive"]})):
+        with pytest.raises(Exception, match="config.toml can't be read"):
+            asyncio.run(server.call_tool(name, args))
+    path.write_text(f'drive_dir = "{tmp_path}/x"\n', encoding="utf-8")
+    asyncio.run(server.call_tool("find_file", {"name": "thesis"}))  # put right: no restart needed
+
+
 def test_a_repeating_reminder_that_is_done_says_when_it_is_next_and_is_never_cancelled(box):
     from black_box import posted
     from black_box.schedule import Schedule

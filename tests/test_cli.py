@@ -74,6 +74,38 @@ def test_a_broken_settings_file_is_named_with_the_line(box, tmp_path, capsys):
     assert not fine and text.startswith("Needs fixing") and "config.toml can't be read" in text.splitlines()[1]
 
 
+def test_doctor_says_what_a_broken_settings_file_stops_and_never_to_make_a_new_data_folder(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("BLACK_BOX_DATA", raising=False)
+    path = settings(tmp_path, f'data_dir = "{tmp_path}/elsewhere\n')
+    assert cli.main(["doctor"]) == 1
+    said = capsys.readouterr().out
+    assert "these stop: sorting mail, the calendar" in said and "Reminders and the brief still come" in said
+    assert "black-box init" not in said and "posted --install" not in said and "Put those right first" in said
+    # a folder that is given, or in the usual place, is looked at as always
+    assert cli.main(["--data", str(tmp_path / "none"), "doctor"]) == 1
+    assert "run black-box init" in capsys.readouterr().out
+    Store(tmp_path / "home" / "BlackBox").init()
+    cli.main(["doctor"])
+    said = capsys.readouterr().out
+    assert "✓ Data folder ~/BlackBox" in said and "✓ The chat has black-box's tools from the start" in said
+    path.write_text("")
+    (tmp_path / "home" / "BlackBox").rename(tmp_path / "elsewhere")
+    cli.main(["doctor"])
+    assert "No data folder at ~/BlackBox: run black-box init" in capsys.readouterr().out
+
+
+def test_with_a_broken_settings_file_the_brief_still_comes(box, tmp_path):
+    from datetime import datetime
+
+    from black_box import jobs
+
+    settings(tmp_path, 'drive_dir = "~/x\n')
+    sent = []
+    jobs.tick(box.root, now=datetime(2026, 12, 14, 9, 0), send=lambda t, **k: sent.append(t) or True)
+    [text] = [t for t in sent if t.startswith("Good morning")]
+    assert "I couldn't read your calendar" in text
+
+
 def test_a_setting_of_the_wrong_kind_keeps_its_default_and_one_text_does_for_a_list(tmp_path):
     settings(tmp_path, 'backup_dir = 5\nbackup_mbps = 80\nmail_receipts = "no"\ncalendar_ics = "https://a.example/x.ics"\nmine = 1\n')
     cfg = load_config()

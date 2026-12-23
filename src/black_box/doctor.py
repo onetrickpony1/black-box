@@ -12,17 +12,20 @@ from .config import Config, ConfigError, config_dir, load_config
 from .store import plural
 
 
-def report(root: Path) -> tuple[str, bool]:
-    """What to print, what is wrong first, and whether nothing is."""
+def report(root: Path, sure: bool = True) -> tuple[str, bool]:
+    """What to print, what is wrong first, and whether nothing is. sure=False: root is only the usual place, as the settings
+    that may name another can't be read."""
     before: list[tuple[bool | None, str]] = []
     try:
         cfg = load_config()
     except ConfigError as exc:
         cfg = Config()
-        before.append((False, f"{exc}. Until it is put right, mail, backups and the calendar don't work. The rest here is "
-                              "checked as if there were no settings"))
+        before.append((False, f"{exc}. Until it is put right, these stop: sorting mail, the calendar, the journal, your profile, "
+                              "backups, reading the drive, errands on websites and Signal. In the chat, the tools for those "
+                              "refuse and the others work. Reminders and the brief still come. The rest here is checked as if "
+                              "there were no settings"))
     before += [(False, f"In {_settings()}, {wrong}. It is left out until then") for wrong in cfg.wrong]
-    found = before + check(root, cfg)
+    found = before + check(root, cfg, sure)
     parts = []
     for state, mark, title in ((False, "✗", "Needs fixing"), (None, "-", "Not set up, only if you want it"),
                                (True, "✓", "Fine")):
@@ -46,15 +49,20 @@ def _active(unit: str) -> bool:
         return False  # no systemd here (WSL, a container)
 
 
-def check(root: Path, cfg: Config) -> list[tuple[bool | None, str]]:
-    """(ok, line) pairs, in the order they matter: True fine, False wrong, None an extra that isn't set up."""
+def check(root: Path, cfg: Config, sure: bool = True) -> list[tuple[bool | None, str]]:
+    """(ok, line) pairs, in the order they matter: True fine, False wrong, None an extra that isn't set up. sure: as in
+    report."""
     out: list[tuple[bool | None, str]] = []
-    out.append(((root / ".git").is_dir(), f"Data folder {root}" if (root / ".git").is_dir()
-                else f"No data folder at {root}: run black-box init"))
-    trusted = _trusted(root)
-    out.append((trusted, "Claude Code trusts the data folder" if trusted else
-                f"Claude Code doesn't trust {root} yet, so it asks before every filing. Run `claude` there once and "
-                "accept the question"))
+    there = (root / ".git").is_dir()
+    if there or sure:
+        out.append((there, f"Data folder {root}" if there else f"No data folder at {root}: run black-box init"))
+        trusted = _trusted(root)
+        out.append((trusted, "Claude Code trusts the data folder" if trusted else
+                    f"Claude Code doesn't trust {root} yet, so it asks before every filing. Run `claude` there once and "
+                    "accept the question"))
+    else:  # it may well be elsewhere, so no advice to make one here, or to set up what is in it
+        out.append((False, f"There is no data folder at {root}, and whether yours is somewhere else can't be read from the "
+                           "settings. Put those right first, then run black-box doctor again"))
     if sys.platform.startswith("linux"):
         for unit in ("black-box-tick.timer", "black-box-drive.timer"):
             active = _active(unit)
@@ -78,20 +86,11 @@ def check(root: Path, cfg: Config) -> list[tuple[bool | None, str]]:
 
             if watching:
                 out.append((True, describe(last_change())))
-    out.append(_resident(root))
-    out.append(_instructions(root))
-    from . import posted
-
-    seen = posted.installed(root)
-    out.append((seen, "The chat is shown what black-box posts in it" if seen else
-                "The chat doesn't see what black-box posts in it: run black-box posted --install"))
-    ready = posted.loads_tools(root)
-    out.append((ready, "The chat has black-box's tools from the start" if ready else
-                "The chat looks black-box's tools up at each new topic, which takes a second or two: run black-box "
-                "posted --install"))
+    if there or sure:
+        out += _chat(root)
     from . import taps
 
-    buttons = taps.ready(root)
+    buttons = taps.ready(root) if there or sure else None
     if buttons is not None:
         out.append((buttons or None, "A tap under a message answers it" if buttons else
                     "No buttons under what black-box asks: put on_reaction = \"~/.local/bin/black-box tapped\" in the "
@@ -115,7 +114,8 @@ def check(root: Path, cfg: Config) -> list[tuple[bool | None, str]]:
 
     out += [_extra(found) for found in mail_status()]
     out.append(_backups(cfg))
-    out.append(_drive(root, cfg))
+    if there or sure:
+        out.append(_drive(root, cfg))
     out.append(_errands(cfg))
     from . import texts
 
@@ -127,8 +127,24 @@ def check(root: Path, cfg: Config) -> list[tuple[bool | None, str]]:
     out.append((model or None, "Search model downloaded" if model else
                 "The search model isn't downloaded yet: the first search does it (about 240 MB)"))
     me = root / "me.md"
-    out.append((me.exists() or None, "Your profile (me.md) is there" if me.exists() else
-                "No profile of you yet: run black-box profile (or wait for Sunday)"))
+    if there or sure:
+        out.append((me.exists() or None, "Your profile (me.md) is there" if me.exists() else
+                    "No profile of you yet: run black-box profile (or wait for Sunday)"))
+    return out
+
+
+def _chat(root: Path) -> list[tuple[bool | None, str]]:
+    """What the chat needs in the data folder, and in wrong-number's settings."""
+    from . import posted
+
+    out: list[tuple[bool | None, str]] = [_resident(root), _instructions(root)]
+    seen = posted.installed(root)
+    out.append((seen, "The chat is shown what black-box posts in it" if seen else
+                "The chat doesn't see what black-box posts in it: run black-box posted --install"))
+    ready = posted.loads_tools(root)
+    out.append((ready, "The chat has black-box's tools from the start" if ready else
+                "The chat looks black-box's tools up at each new topic, which takes a second or two: run black-box "
+                "posted --install"))
     return out
 
 

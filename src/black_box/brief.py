@@ -510,10 +510,10 @@ def _calendar(day: date, end: date | None = None) -> list[dict] | None:
     """The events, or None when the calendar couldn't be read."""
     from .config import load_config
 
-    cfg = load_config()
-    if not cfg.calendar_ics and not cfg.calendar_connector:
-        return []
     try:
+        cfg = load_config()  # a mistake in config.toml counts as unreadable too
+        if not cfg.calendar_ics and not cfg.calendar_connector:
+            return []
         return calendar.events(cfg, day, end or day, strict=True)
     except Exception:  # noqa: BLE001 - the brief goes out without the calendar rather than not at all, and says so
         return None

@@ -12,7 +12,7 @@ from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
 
-from .config import load_config
+from .config import ConfigError, load_config
 from .drive import Drive
 from .index import Index
 from .schedule import DAYS, JOBS, NAMES, REPEATS, Schedule
@@ -34,7 +34,15 @@ def build(root: Path) -> FastMCP:
     embedder = get_embedder()
     index = Index(root, embedder)
     index.update()
-    drive = Drive(root, Path(load_config().drive_dir), embedder=embedder)
+    opened: list[Drive] = []
+
+    def drive() -> Drive:
+        """The drive's catalogue, opened once. A mistake in config.toml stops this and what else needs a setting (it says why
+        in its answer), never the tools that need none; put right, it works again without a restart."""
+        if not opened:
+            opened.append(Drive(root, Path(load_config().drive_dir), embedder=embedder))
+        return opened[0]
+
     mcp = FastMCP("black-box", instructions=INSTRUCTIONS)
     from . import loose_ends as _loose  # answer_suggestion chases what is late
     from . import offers as _offers  # noqa: F401 - answer_suggestion starts an errand black-box offered
@@ -169,7 +177,12 @@ def build(root: Path) -> FastMCP:
         index.update()
         hits = index.search(query, since, until, note_kinds or None, limit) if want_notes else []
         if want_drive:
-            hits += drive.search(query, limit=max(5, limit // 2))
+            try:
+                hits += drive().search(query, limit=max(5, limit // 2))
+            except ConfigError as exc:
+                if not want_notes:
+                    raise
+                hits.append({"path": "", "kind": "drive", "snippet": f"The drive wasn't searched: {exc}"})
         return hits
 
     @mcp.tool()
@@ -177,7 +190,7 @@ def build(root: Path) -> FastMCP:
         """Find files on the owner's iCloud Drive whose path contains these words, such as "thesis" or "travel
         insurance". Lists every kind of file, not only documents. Paths start with the drive's folder name, under
         the home folder."""
-        return drive.find(name)
+        return drive().find(name)
 
     @mcp.tool()
     def send_files(asked: str, paths: list[str] | None = None, mail_ids: list[str] | None = None, names: list[str] | None = None,

@@ -1,7 +1,9 @@
 # Settings
 
 They are in `~/.config/black-box/config.toml`. None is needed to start. A setting of the
-wrong kind is left out, and `black-box doctor` names it.
+wrong kind is left out, and `black-box doctor` names it. When the whole file can't be read (a missing quote), what needs
+a setting stops until it is put right: mail, the calendar, the journal, backups, the drive, errands and Signal. Reminders, the
+brief and the chat's other tools go on.
 
 | Setting | Default | What it does |
 |---|---|---|

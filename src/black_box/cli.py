@@ -187,12 +187,13 @@ def _main(argv: list[str] | None) -> int:
         parser.print_help()
         return 2
 
+    sure = True  # that this is the data folder
     try:
         root = (Path(args.data).expanduser() if args.data else load_config().data).resolve()
     except ConfigError:
         if args.command != "doctor":  # which says it with the rest
             raise
-        root = Config().data.resolve()
+        root, sure = Config().data.resolve(), bool(os.environ.get("BLACK_BOX_DATA"))
 
     if args.command == "init":
         from .store import Store
@@ -210,7 +211,7 @@ def _main(argv: list[str] | None) -> int:
     if args.command == "doctor":
         from .doctor import report
 
-        text, fine = report(root)
+        text, fine = report(root, sure)
         print(text)
         return 0 if fine else 1
     if not (root / ".git").exists():
