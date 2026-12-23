@@ -170,6 +170,22 @@ def _step(day: date, period: str, anchor: int) -> date:
     return next_repeat(datetime.combine(day, datetime.min.time()), period, anchor).date()
 
 
+def _anchor(sub: dict, day: date) -> int:
+    """The day of the month a subscription keeps to, seen from a day it is taken on: after 31 January, 28 February still
+    means the 31st."""
+    kept = sub.get("day") or 0
+    return kept if kept > day.day and (day + timedelta(days=1)).month != day.month else day.day
+
+
+def _keep_day(sub: dict, before: str, day: str) -> None:
+    """Notes the day of the month, now that it was taken again. before: the last time, "" when there was none."""
+    if last := _day(before):
+        sub.setdefault("day", last.day)  # one from before the day was kept
+    else:
+        sub.pop("day", None)
+    sub["day"] = _anchor(sub, date.fromisoformat(day))
+
+
 # the files
 
 def _load(path: Path, default: dict) -> dict:
@@ -896,6 +912,7 @@ def _charged(sub: dict, ev: dict, now: datetime) -> None:
         sub["currency"] = ev["currency"]
     if ev["item"]:
         sub["item"] = ev["item"]
+    _keep_day(sub, sub.get("last_charged", ""), day)
     sub["last_charged"] = day
     if sub.get("renews") and sub["renews"] <= day:
         sub["renews"] = ""
@@ -950,6 +967,8 @@ def _merge_charge(state: dict, ev: dict, now: datetime) -> None:
     elif amount:
         _charged(sub, ev, now)
     if ev["state"] == "upcoming" and not notice:
+        if not sub.get("last_charged"):
+            _keep_day(sub, sub.get("billed", ""), day)
         sub["billed"] = day
     renews = max(ev["renews"], ev["date"] if ev["state"] == "upcoming" else "")
     if renews > max(day, sub.get("last_charged", "")):
@@ -1032,7 +1051,7 @@ def is_live(sub: dict, today: date) -> bool:
     last, period = _day(max(sub.get("last_charged") or "", sub.get("billed") or "")), sub.get("period", "")
     if last is None or period not in PERIODS or _day(sub.get("trial_ends")):
         return True
-    due = max(_step(last, period, last.day), _day(sub.get("renews")) or last)
+    due = max(_step(last, period, _anchor(sub, last)), _day(sub.get("renews")) or last)
     return (today - due).days <= OVERDUE[period]
 
 
@@ -1059,21 +1078,27 @@ def _twice(state: dict, now: datetime, today: date) -> None:
 
 def next_renewal(sub: dict, today: date) -> date | None:
     """When the subscription is next charged: the date an email gave, or the last charge stepped on by its period."""
+    found = next_charge(sub, today)
+    return found[0] if found else None
+
+
+def next_charge(sub: dict, today: date) -> tuple[date, int] | None:
+    """`next_renewal`, and the day of the month to step on from there with."""
     trial = _day(sub.get("trial_ends"))
     if trial and trial >= today:
-        return trial
+        return trial, _anchor(sub, trial)
     period = sub.get("period", "")
     last, renews = _day(sub.get("last_charged")), _day(sub.get("renews"))
     if renews and renews >= today and (last is None or renews > last):
-        return renews  # as their email said
+        return renews, _anchor(sub, renews)  # as their email said
     dates = [d for d in (renews, last, trial) if d]
     if not dates or period not in PERIODS:
         return None
     base = max(dates)
-    anchor = base.day
+    anchor = _anchor(sub, base)
     while base < today or base == last:  # the day it was charged isn't the day it renews
         base = _step(base, period, anchor)
-    return base
+    return base, anchor
 
 
 def _warnings(state: dict, now: datetime, here: datetime | None = None) -> None:

@@ -23,8 +23,8 @@ from datetime import date, datetime, timedelta
 
 from . import bills, mailreceipts
 from .errands import (
-    DOMAIN, LINES_OF, OVERDUE, PERIODS, _day, _key, _load, _money, _save, _service, _step, _subs_state, _when, is_live,
-    label, next_renewal)
+    DOMAIN, LINES_OF, OVERDUE, PERIODS, _anchor, _day, _key, _load, _money, _save, _service, _step, _subs_state, _when,
+    is_live, label, next_charge)
 from .store import FilingError, Store
 
 FILE = "money.json"
@@ -219,19 +219,19 @@ def _counts(sub: dict, today: date) -> bool:
     return is_live(sub, today)
 
 
-def _first_of(sub: dict, start: date) -> tuple[date | None, bool]:
-    """When it is next taken, and whether that is a guess: a bill that never says when it is collected is expected a month
-    after the last one, or after the day the last one bounced."""
-    if known := next_renewal(sub, start):
-        return known, False
+def _first_of(sub: dict, start: date) -> tuple[date | None, int, bool]:
+    """When it is next taken, the day of the month it keeps to, and whether that is a guess: a bill that never says when it
+    is collected is expected a month after the last one, or after the day the last one bounced."""
+    if known := next_charge(sub, start):
+        return *known, False
     billed, bounced = _day(sub.get("billed")), _day(sub.get("bounced"))
     day = max((d for d in (billed, bounced) if d), default=None) if billed else None
     if day is None or sub.get("period") not in PERIODS:
-        return None, True
-    anchor = day.day
+        return None, 0, True
+    anchor = _anchor(sub, day) if day == billed else day.day
     while day < start:
         day = _step(day, sub["period"], anchor)
-    return day, True
+    return day, anchor, True
 
 
 def _bounced(sub: dict, subs: list[dict], owed: list[dict], today: date) -> date | None:
@@ -261,7 +261,7 @@ def payments(store: Store, start: date, end: date, today: date, all_of_it: bool 
     for s in subs:
         if s["key"] in replaced or f"sub:{s['key']}" in out or not _counts(s, today):
             continue
-        first, guess = _first_of(s, start)
+        first, anchor, guess = _first_of(s, start)
         if first is None:
             continue
         # after a first month with a credit, or a changed plan, the next amount isn't known
@@ -272,7 +272,7 @@ def payments(store: Store, start: date, end: date, today: date, all_of_it: bool 
                    "bounced": _bounced(s, subs, owed, today),
                    # these have a message of their own just before
                    "own": s.get("period") == "yearly" or d == _day(s.get("trial_ends"))}
-                  for d in _walk(first, s.get("period", ""), first.day, start, end)]
+                  for d in _walk(first, s.get("period", ""), anchor, start, end)]
     for b in owed:
         retry = _day(b.get("retry"))
         day = retry or _day(b.get("due"))

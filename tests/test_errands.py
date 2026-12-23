@@ -165,6 +165,31 @@ def test_the_digest_sums_up_subscriptions_a_month(store):
     assert "- Subscriptions: EUR 22.00, GBP 13.00 a month (3 subscriptions)" in text
 
 
+@pytest.mark.parametrize("taken, then", [
+    (["2027-01-31", "2027-02-28"], date(2027, 3, 31)), (["2027-01-30", "2027-02-28", "2027-03-30"], date(2027, 4, 30)),
+    (["2027-01-31", "2027-02-28", "2027-03-28"], date(2027, 4, 28)),  # they moved it
+    (["2027-01-28", "2027-02-28"], date(2027, 3, 28)), (["2027-04-30"], date(2027, 5, 30))])
+def test_a_short_month_doesnt_move_the_day_it_is_taken(store, taken, then):
+    for day in taken:
+        at = datetime.fromisoformat(f"{day}T08:00")
+        mail(store, [charge("Streamio", 9.99)], at=at)
+        run(store, at)
+    [sub] = errands._subs_state(store.root)["subscriptions"]
+    assert errands.next_renewal(sub, date.fromisoformat(taken[-1]) + timedelta(days=1)) == then
+
+
+def test_the_day_is_kept_for_a_subscription_from_before_it_was_noted(store):
+    mail(store, [charge("Streamio", 9.99)], at=datetime(2027, 1, 31, 8))
+    run(store, datetime(2027, 1, 31, 8))
+    path = store.root / "subscriptions.json"
+    state = json.loads(path.read_text())
+    del state["subscriptions"][0]["day"]
+    path.write_text(json.dumps(state))
+    mail(store, [charge("Streamio", 9.99)], at=datetime(2027, 2, 28, 8))
+    run(store, datetime(2027, 2, 28, 8))
+    assert errands.next_renewal(errands._subs_state(store.root)["subscriptions"][0], date(2027, 3, 1)) == date(2027, 3, 31)
+
+
 def test_a_yearly_renewal_is_warned_three_days_before_in_the_day_only(store):
     mail(store, [charge("Adobe", 239.88, recurring="yearly", renews="2026-12-24")], at=NOW - timedelta(days=2),
          seen=NOW - timedelta(days=2))

@@ -84,6 +84,16 @@ def test_an_amount_is_never_made_up_and_currencies_are_kept_apart(store):
     assert "5 Jan: Water. I don't know how much. Have it there by Mon 4 Jan." in days(store, count=20)[0][1]
 
 
+@pytest.mark.parametrize("one", [sub("Streamio", amount=9.99, last="2027-01-31"),  # and none has the day noted yet
+                                 sub("Streamio", amount=9.99, billed="2027-01-31")])
+def test_looking_ahead_over_a_short_month_keeps_the_day(store, one):
+    fill(store, one)
+    found = money.payments(store, date(2027, 2, 1), date(2027, 5, 31), date(2027, 2, 1))
+    assert [str(p["when"]) for p in found] == ["2027-02-28", "2027-03-31", "2027-04-30", "2027-05-31"]
+    fill(store, {**one, "day": 31, **{k: "2027-02-28" for k in ("last_charged", "billed") if one.get(k)}})
+    assert money.month(store, "2027-03", datetime(2027, 3, 2, 10))["still_to_leave"][0]["date"] == "2027-03-31"
+
+
 def test_a_round_starts_after_the_longest_gap_and_goes_over_the_end_of_the_month(store):
     for name, amount, day in (("rent", 700, "30"), ("internet", 40, "2"), ("gym", 25, "5")):
         money.set_fixed(store, name, amount, day, now=NOW)

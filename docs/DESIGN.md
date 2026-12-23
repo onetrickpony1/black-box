@@ -427,7 +427,8 @@ and the receipts ledger.
   mail records and the ledger, quietly. `heads_up` gives the brief a line the day before a charge when a payment to that
   company bounced in the weeks before. Three receipts in the ledger a month apart for the same amount make a monthly
   subscription too (found quietly the first time the ledger is read). The next renewal is the date an email gave,
-  or the last charge stepped on by its period. Warnings: 3 days before a yearly renewal and the day before a free
+  or the last charge stepped on by its period, on the day of the month it keeps to (`day`: one taken on the 31st is
+  expected on 31 March after 28 February). Warnings: 3 days before a yearly renewal and the day before a free
   trial turns paid, between 09:00 and 22:00. The Sunday digest totals them a month by currency (a yearly one counts
   a twelfth, a free trial nothing). `forget_subscription` remembers the day you cancelled, so older charges don't
   bring it back but a new one does.
