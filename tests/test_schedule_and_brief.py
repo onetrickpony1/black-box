@@ -202,6 +202,31 @@ def test_the_digest_sums_the_week(sched, tmp_path):
     assert text == "Your week: EUR 60.50 spent.\n\n- Mostly: fuel 40.50, groceries 20.00 (2 receipts)"
 
 
+def test_every_day_is_in_exactly_one_digest_sunday_evening_too(sched):
+    store = sched.store
+    store.file_receipt("", "Lunch bar", "2026-12-13", 9, category="eating-out")
+    first = brief.digest(store, datetime(2026, 12, 13, 18, 0))
+    store.file_receipt("", "Example Bistro", "2026-12-13", 48.5, category="eating-out")  # that evening
+    store.file_receipt("", "Example Grocer", "2026-12-19", 20, category="groceries")
+    second = brief.digest(store, datetime(2026, 12, 20, 18, 0))
+    assert first is None and second.startswith("Your week: EUR 77.50 spent.")
+    third = brief.digest(store, datetime(2026, 12, 27, 18, 0))
+    assert third is None
+
+
+def test_a_digest_that_runs_after_midnight_counts_the_week_it_was_due_for(sched):
+    from black_box import jobs
+
+    store = sched.store
+    store.file_receipt("", "Example Grocer", "2026-12-06", 12, category="groceries")  # the first of its seven days
+    store.file_receipt("", "Example Garage", "2026-12-07", 30, category="transport")
+    store.file_receipt("", "Example Bistro", "2026-12-13", 48.5, category="eating-out")  # for the next one
+    sent = []
+    jobs.tick(store.root, now=datetime(2026, 12, 14, 0, 30), send=lambda t, **k: sent.append(t) or True)
+    [text] = [t for t in sent if t.startswith("Your week")]
+    assert text.startswith("Your week: EUR 42.00 spent.")
+
+
 def test_a_failing_job_doesnt_stop_the_others(sched):
     sent, ran = [], []
 

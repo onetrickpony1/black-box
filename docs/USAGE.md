@@ -52,7 +52,7 @@ and the installation, [CONFIGURATION.md](CONFIGURATION.md) the settings.
 | 09:00 | The brief, every day. Its first line says what matters: what is on, what presses, what is close |
 | 19:30 | The mail digest, when there is something in it |
 | 20:00 | The check-in asks about your day, by what was on, and says if tomorrow starts early. It asks again at 22:00 if you haven't answered. Your reply goes into that night's journal |
-| Sunday 18:00 | The digest: what you spent, and the next two weeks. The [house report](#the-computer) comes at the same time |
+| Sunday 18:00 | The digest: what you spent from last Sunday to Saturday, and the next two weeks. The [house report](#the-computer) comes at the same time |
 
 - **Each thing at the right moment.** A coming date is mentioned when it is new and again when it is close, not every
   day; exams and hand-ins in your calendar about a week and two days ahead. "Stop telling me about that warranty"

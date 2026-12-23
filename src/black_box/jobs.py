@@ -103,7 +103,7 @@ def _tick(root: Path, now: datetime | None, send, connect) -> list[str]:
 
     def weekly(at: datetime) -> str | None:
         notes: list = []
-        text = brief.digest(store, now or datetime.now(), sent=notes)
+        text = brief.digest(store, now or datetime.now(), sent=notes, at=at)
         if text:
             said[text] = notes
         return text

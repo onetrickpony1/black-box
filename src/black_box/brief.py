@@ -385,11 +385,16 @@ def arrived_since(store: Store, since: datetime) -> bool:
     return folder.is_dir() and any(p.name[:6] >= stamp for p in folder.iterdir())
 
 
-def digest(store: Store, now: datetime, sent: list[Callable[[], None]] | None = None) -> str | None:
-    """Sunday: what the week cost, and what the next two hold. sent: as for morning."""
+def digest(store: Store, now: datetime, sent: list[Callable[[], None]] | None = None, at: datetime | None = None) -> str | None:
+    """Sunday: what the week cost, and what the next two hold. sent: as for morning. at: the time it was due, when it runs
+    late.
+
+    The week is the seven whole days before the day it was due, Sunday to Saturday: what is spent later on the Sunday itself is
+    in the next one, so no day falls between two digests."""
     owner = travel.owner_zone(store.root, now)
     end = travel.local(now, owner).date()  # the owner's Sunday, wherever they are
-    start = end - timedelta(days=6)
+    last = travel.local(at or now, owner).date() - timedelta(days=1)
+    first = last - timedelta(days=6)
     lines: list[str] = []
     spent: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
     count: Counter = Counter()  # receipts per currency
@@ -398,7 +403,7 @@ def digest(store: Store, now: datetime, sent: list[Callable[[], None]] | None = 
 
     parts = owed.shares(store)
     for row in store.ledger():
-        if start.isoformat() <= row.get("date", "") <= end.isoformat():
+        if first.isoformat() <= row.get("date", "") <= last.isoformat():
             currency = row.get("currency") or "EUR"
             total = owed.own(row, parts)  # without what others owe of it
             if total < 0:

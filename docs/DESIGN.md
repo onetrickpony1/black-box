@@ -879,6 +879,8 @@ demand.
 - An evening check-in at 20:00 asks for a few lines about the day, and a nudge at 22:00 asks again only if nothing
   arrived since and you weren't just writing to it about something else. Replies are kept for that night's journal.
 - A Sunday digest: what you spent, by category, the bills still unpaid, and the next two weeks. Nothing to say, no digest.
+  What you spent is counted over the seven whole days before it, Sunday to Saturday, also when it runs late. What you
+  spend on the Sunday itself is in the next one.
 - An evening mail digest at 19:30: the mail since the morning brief that wasn't important enough to send at once.
   The brief has the mail since the evening before.
 - You change any of these times by asking in the chat ("move the brief to 8", "no brief on Saturdays"). The
