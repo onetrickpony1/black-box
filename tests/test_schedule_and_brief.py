@@ -79,6 +79,31 @@ def test_a_reminder_changes_time_and_words_and_keeps_its_repeat(sched):
         sched.change(once["id"], text="y", now=NOW)
 
 
+def test_a_weekday_reminder_never_starts_in_a_weekend(sched):
+    friday = datetime(2026, 12, 25, 19, 0)
+    item = sched.remind("2026-12-26T08:00", "Stand-up", repeat="weekdays", now=friday)
+    assert item["when"] == "2026-12-28T08:00"
+    sent = []
+    send = lambda t: sent.append(t) or True
+    sched.tick(send, {}, now=datetime(2026, 12, 26, 8, 0))
+    sched.tick(send, {}, now=datetime(2026, 12, 27, 8, 0))
+    assert sent == []
+    sched.tick(send, {}, now=datetime(2026, 12, 28, 8, 0))
+    assert sent == ["⏰ Stand-up"] and sched.reminders()[0]["when"] == "2026-12-29T08:00"
+    # moved to a Sunday: the Monday after it. A day in the week stays as asked, and so does a weekend for any other repeat
+    assert sched.change(item["id"], when="2027-01-03T09:00", now=friday)["when"] == "2027-01-04T09:00"
+    assert sched.change(item["id"], when="2027-01-05T09:00", now=friday)["when"] == "2027-01-05T09:00"
+    assert sched.remind("2026-12-26T08:00", "Pills", repeat="daily", now=friday)["when"] == "2026-12-26T08:00"
+    assert sched.remind("2026-12-26T08:00", "Market", repeat="weekly", now=friday)["when"] == "2026-12-26T08:00"
+    assert sched.remind("2026-12-26T08:00", "Parcel", now=friday)["when"] == "2026-12-26T08:00"
+
+
+def test_a_weekday_reminder_brought_back_in_a_weekend_waits_for_monday(sched):
+    item = sched.remind("2026-12-24T08:00", "Stand-up", repeat="weekdays", now=datetime(2026, 12, 23, 19, 0))
+    sched.cancel(item["id"], now=datetime(2026, 12, 23, 20, 0))
+    assert sched.reopen(item["id"], now=datetime(2026, 12, 26, 7, 0))["when"] == "2026-12-28T08:00"
+
+
 def test_jobs_run_once_a_day_and_a_missed_one_runs_late_but_not_too_late(sched):
     ran = []
     jobs = {"brief": lambda at: ran.append(at) or "brief text", "digest": lambda at: None,

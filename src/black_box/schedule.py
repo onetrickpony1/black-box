@@ -122,6 +122,14 @@ def next_repeat(when: datetime, repeat: str, anchor: int = 0) -> datetime:
     raise ValueError(repeat)
 
 
+def _first_time(at: datetime, repeat: str, anchor: int, here: datetime) -> datetime:
+    """When a repeating reminder first goes off, given the time asked for: not in the past, and for one on weekdays not in a
+    weekend. One that doesn't repeat stays as it is."""
+    while repeat and (at < here or repeat == "weekdays" and at.weekday() >= 5):
+        at = next_repeat(at, repeat, anchor)
+    return at
+
+
 class Schedule:
     def __init__(self, store: Store, ran_path: Path | None = None):
         from .config import config_dir
@@ -174,8 +182,7 @@ class Schedule:
         if at < here - timedelta(minutes=1) and not repeat:
             raise FilingError(f"{at:%Y-%m-%d %H:%M} has passed (it is now {here:%Y-%m-%d %H:%M})")
         anchor = at.day  # monthly and yearly reminders keep this day of the month (31st, 29 Feb) where it exists
-        while repeat and at < here:
-            at = next_repeat(at, repeat, anchor)
+        at = _first_time(at, repeat, anchor, here)
         item = {"id": uuid.uuid4().hex[:6], "when": at.isoformat(timespec="minutes"), "text": text.strip(),
                 "repeat": repeat, "day": anchor, "created": now.isoformat(timespec="minutes"), "done": False,
                 "tz": travel.zone_key(where), **({"until_done": True} if until_done and not repeat else {}),
@@ -233,6 +240,7 @@ class Schedule:
                 if moment_of(item) <= travel.aware(now, travel.pc_zone()):
                     at = datetime.combine(here.date(), at.time())
                     at += timedelta(days=1 if at <= here else 0)
+                    at = _first_time(at, item.get("repeat") or "", at.day, here)
                     item.update(when=at.isoformat(timespec="minutes"), tz=travel.zone_key(where))
             else:
                 item["text"] = item.pop("was")["text"]
@@ -298,8 +306,7 @@ class Schedule:
                 if at < here - timedelta(minutes=1) and not repeat:
                     raise FilingError(f"{at:%Y-%m-%d %H:%M} has passed (it is now {here:%Y-%m-%d %H:%M})")
                 anchor = at.day
-                while repeat and at < here:
-                    at = next_repeat(at, repeat, anchor)
+                at = _first_time(at, repeat, anchor, here)
                 item.update(when=at.isoformat(timespec="minutes"), day=anchor, tz=travel.zone_key(where))
             self._save_reminders(items, f"Changed reminder: {item['text'][:60]}")
         return item
