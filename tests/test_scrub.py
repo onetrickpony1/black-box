@@ -32,3 +32,16 @@ def test_scrub_keeps_records_with_unicode_line_separators_whole(tmp_path):
     scrub(store)
     back = [json.loads(line) for line in day.read_text().rstrip("\n").split("\n")]
     assert len(back) == 2 and back[0]["data"]["title"] == "a b" and "abc123" not in back[0]["data"]["url"]
+
+
+def test_scrub_takes_out_a_password_that_an_older_redactor_kept_after_a_bold_label(tmp_path):
+    store = Store(tmp_path / "box")
+    store.init()
+    day = store.root / "senses/chat/2026-12-01.jsonl"
+    day.parent.mkdir(parents=True)
+    texts = ["**Password:[redacted] hunter2x9", "**Password**: hunter2x9", "**Room:** 12"]
+    day.write_text("".join(json.dumps({"text": t}) + "\n" for t in texts))
+    assert scrub(store) == (1, 2, 0)
+    assert [json.loads(line)["text"] for line in day.read_text().splitlines()] == [
+        "**Password:** [redacted]", "**Password**: [redacted]", "**Room:** 12"]
+    assert scrub(store) == (0, 0, 0)

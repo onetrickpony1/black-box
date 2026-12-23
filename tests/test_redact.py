@@ -432,3 +432,139 @@ def test_twelfth_review_long_quoted_values_and_quotes_before_symbols():
     assert redact(out) == out and "aB3" not in out
     assert redact('password:ab"-cd') == "password:[redacted]"
     assert redact('password:Tr0ub"#3x') == "password:[redacted]"
+
+
+# Markup around a name or a value. VALUE stands for the secret.
+@pytest.mark.parametrize("secret", ["hunter2x9", "correct horse hunter2x9", "*hunter2x9", "#hunter2x9!", "&hunter2x9",
+                                    "(hunter2x9", "-hunter2x9", "$hunter2x9", "`a, hunter2x9`", "**ab, hunter2x9**",
+                                    "_hunter2x9_", '"ab hunter2x9"', "**`hunter2x9`**"])
+@pytest.mark.parametrize("line", [
+    "**Password:** VALUE", "**Password**: VALUE", "**Password** : VALUE", "Password: VALUE", "__Password:__ VALUE",
+    "__Password__: VALUE", "***Password:*** VALUE", "`Password`: VALUE", "`Password:` VALUE", "~~Password:~~ VALUE",
+    "**`Password:`** VALUE", "<b>Password:</b> VALUE", "<b>Password</b>: VALUE",
+    '<strong class="a">Password:</strong> VALUE', "<b><i>Password:</i></b> VALUE", "<li><b>Password:</b> VALUE</li>",
+    "<td>Password:</td><td>VALUE</td>", "Password: <code>VALUE</code>", "<b>PIN:</b> VALUE<br>ok",
+    "- **Password**: VALUE", "* **Password:** VALUE", "> **Password:** VALUE", "1. **Password:** VALUE",
+    "- [ ] **Password:** VALUE", "| Password | VALUE |", "| **Password** | VALUE |", "| Password: | VALUE |",
+    "| **Password:** | VALUE | old |", "|PIN|VALUE|", "| Wifi password | VALUE |", "| `API key` | VALUE |",
+    "| Password (example.com) | VALUE |", "| a | **Password:** VALUE |", "**PIN:** VALUE", "**API key:** VALUE",
+    "**API key**: VALUE", "_API key:_ VALUE", "_API key_: VALUE", "API key: VALUE", "**API_KEY:** VALUE",
+    "**Access token:** VALUE", "**Secret:** VALUE", "**OTP:** VALUE", "**Passphrase:** VALUE",
+    "**Wifi password:** VALUE", "**Wi-Fi pass:** VALUE", "**Door code:** VALUE", "**Password for example.com:** VALUE",
+    "**Password** for example.com: VALUE", "**My password is:** VALUE", "My **password** is: VALUE",
+    "**Seed phrase:** VALUE", "**Seed phrase**: VALUE", "_Recovery words:_ VALUE",
+])
+def test_markup_around_a_name_or_a_value(line, secret):
+    out = redact(line.replace("VALUE", secret))
+    assert "hunter2x9" not in out, out
+    assert MARK in out
+    assert redact(out) == out
+
+
+@pytest.mark.parametrize("line,want", [
+    ("**Password:** hunter2x9", "**Password:** [redacted]"),
+    ("**Password:**hunter2x9", "**Password:**[redacted]"),
+    ("**Password: hunter2x9**", "**Password: [redacted]**"),
+    ("<li>Password: hunter2x9</li>", "<li>Password: [redacted]</li>"),
+    ("*PIN:* 4821", "*PIN:* [redacted]"),
+    ("**PIN** 4821", "**PIN** [redacted]"),
+    ("Password: `hunter2x9`", "Password: [redacted]"),
+    ("My password is **hunter2x9** now", "My password is [redacted] now"),
+    ("run `app --token hunter2x9` first", "run `app --token [redacted]` first"),
+    ("write `password: correct horse` on it", "write `password: [redacted]` on it"),
+    ("**Password: correct horse** (old)", "**Password: [redacted]** (old)"),
+    ("run `API_KEY=hunter2x9 app`", "run `API_KEY=[redacted] app`"),
+    ("**User:** bob **Password:** hunter2x9 **PIN:** 4821 **Room:** 3",
+     "**User:** bob **Password:** [redacted] **PIN:** [redacted] **Room:** 3"),
+    ("| Field | Value |\n|---|---|\n| User | bob |\n| Password | correct horse |\n| 3 | Door code | 4821 |",
+     "| Field | Value |\n|---|---|\n| User | bob |\n| Password | [redacted] |\n| 3 | Door code | [redacted] |"),
+    ("| Password | `ab|hunter2x9` | shared |", "| Password | [redacted] | shared |"),
+    ("| Password | hunter2x9 |\n|---|---|\n| User | bob |", "| Password | [redacted] |\n|---|---|\n| User | bob |"),
+    ("**Authorization:** Bearer abc123", "**Authorization:** [redacted]"),
+    ("**Cookie**: sid=abc123", "**Cookie**: [redacted]"),
+])
+def test_the_mark_takes_the_place_of_the_value_and_the_markup_stays(line, want):
+    assert redact(line) == want
+    assert redact(want) == want
+
+
+@pytest.mark.parametrize("line", [
+    "**Password:** change it on Monday",
+    "**Password**: required",
+    "**Password: required**",
+    "**Token:** *bring two*",
+    "**Password:**",
+    "<b>Password:</b>",
+    "**Password:** \n\nnext",
+    "Password: ****",
+    "**Bus pass:** in my wallet",
+    "**Spare key:** blue box in the garage",
+    "**Car keys:** in the drawer",
+    "**API key:** in the drawer",
+    "**Key:** C minor",
+    "**Seed phrase:** stored in the safe",
+    "**Authorization:** pending from the bank",
+    "**Cookie:** chocolate chip",
+    "**Signal:** +35699123456",
+    "*Author:* Sam",
+    "put it in `config.toml` (`API_KEY=`), then restart",
+    "token *= 2",
+    "cat password | sort",
+    "| Key | Action |\n|---|---|\n| Ctrl+S | save |",
+    "| Password | Notes |\n|---|---|",
+    "| Site | Password | Changed |",
+    "| Password | changed in May |",
+    "| Bus pass | wallet |",
+    "| Password | |",
+    "scan_pin_4821.jpg",
+])
+def test_ordinary_text_with_markup_stays(line):
+    assert redact(line) == line
+
+
+@pytest.mark.parametrize("line,want", [
+    ("**Password:[redacted] hunter2x9", "**Password:** [redacted]"),
+    ("- **Wifi password:[redacted] correct horse", "- **Wifi password:** [redacted]"),
+    ("*PIN:[redacted] 4821", "*PIN:* [redacted]"),
+    ("<b>Password:[redacted] hunter2x9", "<b>Password:</b> [redacted]"),
+])
+def test_what_an_older_redactor_left_half_done_is_finished(line, want):
+    assert redact(line) == want
+    assert redact(want) == want
+
+
+# invented, and in two parts: secret scanners take them for real ones
+@pytest.mark.parametrize("key", ["sk_li" "ve_51HabcDEF0123456789xyzAB", "sk_te" "st_abcdefghijklmnopqrstuvwx",
+                                 "rk_li" "ve_51HabcDEF0123456789xyzAB", "rk_te" "st_51HabcDEF0123456789xyzAB"])
+@pytest.mark.parametrize("line", ["stripe listen {} now", "**Stripe:** {}", "https://a.com/?x={}"])
+def test_stripe_keys_go(line, key):
+    out = redact(line.format(key))
+    assert key[-12:] not in out and MARK in out and redact(out) == out
+
+
+def test_a_name_that_only_looks_like_a_stripe_key_stays():
+    line = "pytest -k task_te" "st_internationalisation"
+    assert redact(line) == line
+    assert redact("printf 'a\\nsk_te" "st_51HabcDEF0123456789xyzAB'") == "printf 'a\\n[redacted]'"
+
+
+@pytest.mark.parametrize("end", ["\n-----END PGP PRIVATE KEY " "BLOCK-----\nbye", ""])
+def test_a_pgp_private_key_goes_whole(end):
+    block = "-----BEGIN PGP PRIVATE KEY " "BLOCK-----\n\nlQOYBGabcd\nEFgh/ijkl\n=mnop"
+    assert redact("hi\n" + block + end) == "hi\n[redacted]" + ("\nbye" if end else "")
+    public = block.replace("PRIVATE", "PUBLIC")
+    assert redact(public) == public
+
+
+@pytest.mark.parametrize("piece", [
+    "**Password:** x ", "**password", "password:*", "password: *x ", "password:`x ", "<b>password", "password</b>",
+    "*", "_a", "*a ", "`", "<b ", "</b>", "password: <b>", "api key: ", "password is ", "pin**", "**a:[redacted] ",
+    "|", "|`", "\\", "| password ", "| password | x ", "\n| password | x", "\n|", "password: x **a", "token*",
+    "password: &1", "sk_te" "st_", "sk_te" "st_a", "-----BEGIN PRIVATE KEY " "BLOCK-----", "-----BEGIN ",
+])
+def test_long_lines_with_markup_stay_fast(piece):
+    import time
+
+    start = time.monotonic()
+    redact(piece * (200_000 // len(piece)))
+    assert time.monotonic() - start < 4  # half a second here, more on a busy build machine, minutes when it goes wrong

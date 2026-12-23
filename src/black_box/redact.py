@@ -12,6 +12,9 @@ book an appointment" must stay whole). So a value is removed when:
 - it sits where a known command takes its password (`sshpass -p`, `mysql -pX`, `curl -u user:pass` and others);
 - it is an `Authorization` header, or a `Cookie` header with name=value pairs;
 - it is a long run of letters and digits with both cases and a digit, like a random key.
+
+Notes and emails have markup, so a name counts with it too: `**Password:** x`, `<b>PIN</b>: 1`, `| API key | x |`. The
+markup around the name stays, and the mark takes the place of the value.
 """
 
 from __future__ import annotations
@@ -24,7 +27,9 @@ MARK = "[redacted]"
 # Known key formats, matched anywhere
 KEYS = re.compile(
     r"""(
-        sk-(?:ant-|proj-|live_|test_)?[A-Za-z0-9_\-]{16,}   # Anthropic, OpenAI, Stripe
+        sk-(?:ant-|proj-|live_|test_)?[A-Za-z0-9_\-]{16,}   # Anthropic, OpenAI
+      | (?:(?<![A-Za-z])[sr]k_(?:live|test)_                # Stripe. After a letter (task_test_...) only with a digit
+          | [sr]k_(?:live|test)_(?=[A-Za-z]{0,99}\d))[A-Za-z0-9]{16,}
       | gh[pousr]_[A-Za-z0-9]{20,} | github_pat_[A-Za-z0-9_]{20,}
       | glpat-[A-Za-z0-9_\-]{16,} | glsa_[A-Za-z0-9_]{20,}
       | xox[abprs]-[A-Za-z0-9\-]{10,}
@@ -42,7 +47,7 @@ KEYS = re.compile(
       | discord(?:app)?\.com/api/webhooks/\d+/[A-Za-z0-9_\-]{20,}
       | \bbot\d{6,}:[A-Za-z0-9_\-]{30,}                       # Telegram bots
       | eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}   # JWTs
-      | -----BEGIN[ A-Z]*PRIVATE\ KEY-----[\s\S]*?(?:-----END[ A-Z]*PRIVATE\ KEY-----|$)
+      | -----BEGIN[ A-Z]*PRIVATE\ KEY(?:\ BLOCK)?-----[\s\S]*?(?:-----END[ A-Z]*PRIVATE\ KEY(?:\ BLOCK)?-----|$)
     )""",
     re.VERBOSE,
 )
@@ -55,8 +60,10 @@ STRONG = {"password", "passwd", "passphrase", "passcode", "secret", "token", "ap
 WEAK = {"key", "pass", "sig", "pw", "sid", "pwd"}
 # After "name:" a secret can be several words ("password: correct horse battery staple"). It ends at another
 # field, a comment, or punctuation followed by a space or the line's end, never inside the secret itself.
-PHRASE_END = re.compile(r"[,;|}\"\])](?=\s|$)|\s#|\s[A-Za-z_][\w.-]*[ \t]*:(?=\s)|\s[A-Za-z_][\w.-]*=|\n")
+PHRASE_END = re.compile(r"[,;|}\"\])](?=\s|$)|\s#|\s[A-Za-z_][\w.-]*[ \t]*:(?=\s)|\s[A-Za-z_][\w.-]*=|\n"
+                        r"|\s(\*{1,3}|_{1,3}|`)[A-Za-z][\w. -]{0,40}(?:\1[ \t]*:|:\1)(?=\s)")  # x **PIN:** 1
 CLOSERS = {"}": "{", "]": "[", ")": "("}
+LONG_WORD = re.compile(r"\S+")
 LONG_VALUE = re.compile(r"[^\s\"'&;|]+")
 # an attached value (password:Tr0ub4dor&3): up to a space, a quote, ; or |, or &name=
 ATTACHED = re.compile(r"(?:[^\s\"';|&,]|[\"'](?![\s,;)\]}.?!/>&<]|$)|[;|](?!\s|$)|&(?![A-Za-z_]\w*=)"
@@ -88,25 +95,55 @@ NOT_VALUES = {"wrong", "changed", "change", "the", "a", "an", "my", "your", "in"
               "i", "it", "is", "was", "and", "or", "for", "to", "from", "with", "of", "by", "no", "yes", "new",
               "old", "also", "here", "there", "below", "above", "please", "remember", "forgot", "lost"}
 
+# Markup that can stand around a name or a value: Markdown's * _ ` ~ and simple HTML tags
+TAG = (r"(?i:</?(?:a|b|i|u|s|em|strong|code|kbd|tt|pre|mark|small|big|span|font|p|div|li|dt|dd|td|th|tr|h[1-6])"
+       r"\b[^<>\n]{0,200}>)")
+MARKUP = rf"(?:[*_`~]|{TAG}){{0,8}}"  # right after a name
+AFTER = rf"(?:[ \t]*(?:[*_`~]{{1,6}}(?=[\s<])|{TAG})){{0,4}}"  # right after a separator, where it closes the name's
+A_TAG = re.compile(TAG)
+TAG_END = re.compile(r"(?i)</[a-z][a-z0-9]{0,9}>|<br\b")  # a value ends where its tag closes
+RUN = re.compile(r"[*_`~]+")
+# what follows a name that stands on its own: (`KEY=`), and so on
+NOTHING = re.compile(r"[,;.!?)\]}]+(?=\s|$)")
+NOT_MARKUP = re.compile(r"(?<=[^\W_])_+(?=[^\W_])|(?<!\S)[*_`~]+(?=\s)")  # snake_case, and a list's bullet
 # Name then separator (= : := and friends, never across a line); the value is read after it
-SEP = r"[\"']?\]?[ \t]*(?:::=|:=|\?=|\+=|=>|=(?![=~])|:(?!//))[ \t]*"
-NAME_SEP = re.compile(rf"(?<![A-Za-z0-9_.])(_*[A-Za-z][A-Za-z0-9_.-]{{0,59}}){SEP}")
+SEP = r"[\"']?\]?[ \t]*(::=|:=|\?=|\+=|=>|=(?![=~])|:(?!//))[ \t]*"
+NAME_SEP = re.compile(rf"(?<![A-Za-z0-9_.])(_*[A-Za-z][A-Za-z0-9_.-]{{0,59}})({MARKUP}){SEP}")
 FLAG_SEP = re.compile(r"(?<![A-Za-z0-9_-])--?([A-Za-z][A-Za-z0-9-]{0,59})(?:[ \t]+|=)")
+SPACED = re.compile(r"(?i)(?<![A-Za-z0-9])(?:api|access|private|secret)[ \t]{1,3}$")  # "API key:", in two words
 # A value: a quoted string (escapes and all, closing quote optional) or a bare word
 QUOTED = r"\"(?:[^\"\\\n]|\\.)*\"?|'(?:[^'\\\n]|\\.)*'?"
 QUOTED_VALUE = re.compile(QUOTED)
 VALUE = re.compile(rf"{QUOTED}|[^\s\"'&;|{{\[(][^\s\"'&;|]*")
+# "secret: &abc12": a sign that could also open code or an aside, so only with a digit and without quotes
+SIGN_VALUE = re.compile(r"(?!\[redacted\]|\[[\d,. -]*(?:\]|\s|$))[&({\[](?=[^\s\"']*\d)[^\s\"']{3,}(?!\S)")
 FLAG_VALUE = re.compile(rf"{QUOTED}|[^\s\"'&;|{{\[(-][^\s\"'&;|]*")
 GAP = r"[^\n|;&]{0,200}?"  # bounded, so a long line stays fast
-AUTH_HEADER = re.compile(r"(?i)\b((?:proxy-)?authorization\s*:\s*)((?:[A-Za-z][\w-]*\s+)?[^\s\"']+)")
-COOKIE_HEADER = re.compile(r"(?i)\b((?:set-)?cookie\s*:\s*)([^\n\"']{0,300}?=[^\n\"']{0,2000})")
+AUTH_HEADER = re.compile(rf"(?i)\b((?:proxy-)?authorization{MARKUP}\s*:{AFTER}\s*)"
+                         r"(?![*_`~]+(?:\s|$))([*_`~]{0,6}(?:[A-Za-z][\w-]*\s+)?(?:[^\s\"'<]|<(?!/))+)")
+COOKIE_HEADER = re.compile(rf"(?i)\b((?:set-)?cookie{MARKUP}\s*:{AFTER}\s*)"
+                           r"([^\n\"']{0,300}?=[^\n\"']{0,2000})")
 BEARER = re.compile(r"(?i)\b(bearer|basic|token)\s+[A-Za-z0-9._~+/=\-]{12,}")
+# where a label begins: a word, or the underscores of _PIN:_
+START = r"(?:\b|(?<=(?<!\w)_)|(?<=(?<!\w)__))"
 # a wallet's seed words: the whole line
-SEED = re.compile(r"(?i)\b((?:seed|recovery|mnemonic|backup)\s+(?:phrase|words)\s*(?:is\b[ \t]*:?|:)[ \t]*)([^\n]+)")
-PROSE = re.compile(r"(?i)\b((?:password|passcode|passphrase|pin(?:\s?code)?|door\s?code|wi-?fi\s?pass(?:word)?)"
+SEED = re.compile(rf"(?i){START}((?:seed|recovery|mnemonic|backup)\s+(?:phrase|words){MARKUP}"
+                  rf"\s*(?:is\b[ \t]*:?|:){AFTER}[ \t]*)([^\n]+)")
+LABEL = r"(?:password|passcode|passphrase|pin(?:\s?code)?|door\s?code|wi-?fi\s?pass(?:word)?)"
+PROSE = re.compile(rf"(?i){START}{LABEL}{MARKUP}"
                    r"(?:\s+(?:for|of|to|on)\s+(?:the\s+)?[\w.@-]+|\s+ta[l']-?\s*[\w.@-]+)?"
-                   r"(?:\s+(?:is|was|hija|huwa|kienet|kien)\b\s*:?|[ \t]*:)[ \t]*)(\S+)")
-PIN = re.compile(r"(?i)(\bpin(?:\s?code|\s?number)?\b[ \t]*(?:is[ \t]+|[=:][ \t]*)?)(\d{4,8})\b")
+                   rf"{MARKUP}(?:\s+(?:is|was|hija|huwa|kienet|kien)(?:\b|(?=_+\W)){MARKUP}\s*(:?)|[ \t]*(:))[ \t]*")
+PIN = re.compile(rf"(?i)({START}pin(?:\s?code|\s?number)?(?:\b|(?=_+\W)){MARKUP}[ \t]*(?:is[ \t]+|[=:][ \t]*)?{MARKUP}"
+                 r"[ \t]*)(\d{4,8})(?:\b|(?=_+(?!\w)))")
+ENDS_IN_LABEL = re.compile(rf"(?i)(?:^|\s){LABEL}$")
+# Markdown table rows: | Wifi password | x |
+ROW = re.compile(r"^[ \t>]*\|[^\n]*", re.MULTILINE)
+CELL = re.compile(r"\|((?:`[^`\n]*`|\\.|[^|\n\\])*)")
+RULE = re.compile(r"\n[ \t>]*\|?[ \t]*:?-[-:| \t]*(?=\n|$)")  # the |---|---| under a table's headings
+SIGNS = re.compile(r"\d|[^\w\s.,:?/()'&-]")
+# What an older redactor left of "**Password:** hunter2": it took the ** for the value and kept the password
+HALF = re.compile(r"(?<![\w.*])(\*{1,3}|_{1,3}|<(?i:b|i|em|strong)>)"
+                  r"((?:[\w.'-]{1,40}[ \t]){0,5}[\w.'-]{1,40}:)\[redacted\][ \t]+(?=\S)")
 # Where known commands take a password. Case-sensitive on purpose: mysql's -P is the port.
 COMMANDS = [
     re.compile(rf"(\b(?:mysql|mariadb|mysqldump|mysqladmin)\b{GAP}\s-p)([^\s-]\S*)"),  # -pSECRET, attached
@@ -120,7 +157,7 @@ COMMANDS = [
     re.compile(rf"(\b7za?\b{GAP}\s-p)(\S+)"),
     re.compile(r"(\bhtpasswd\s+(?:-\w+\s+)*-\w*b\w*\s+\S+\s+\S+\s+)(\S+)"),
     re.compile(rf"(\b(?:openssl|gpg)\b{GAP}\s-?-pass(?:in|out|phrase)?[ \t=]+(?:pass:)?)(?!file:|env:|fd:|stdin)(\S+)"),
-    re.compile(r"(\bpass:)(\S+)"),
+    re.compile(r"(\bpass:)(?![*_`~]+(?:[\s<]|$)|</?[A-Za-z])(\S+)"),
     re.compile(rf"(\bnmcli\b{GAP}\s(?:password|wifi-sec\.psk|psk)\s+)(\S+)"),
     re.compile(r"(\baws\s+configure\s+set\s+\S*(?:secret|token)\S*\s+)(\S+)"),
     re.compile(r"(?i)(\bidentified\s+(?:with\s+\S+\s+)?by\s+(?:password\s+)?)('[^']*'|\"[^\"]*\"|[^\s;]+)"),
@@ -182,6 +219,83 @@ def secret_name(name: str, weak_alone: bool = False) -> bool:
     return False
 
 
+def _open(text: str, at: int, run: str) -> bool:
+    """Whether `run` (**, _ or `) was opened on this line before `at` and not closed yet."""
+    line = text[max(0, at - 200):at].rpartition("\n")[2]
+    return NOT_MARKUP.sub("", line).count(run) % 2 == 1
+
+
+def _past_markup(text: str, at: int) -> int:
+    """Where the value begins that follows a separator: after tags, and after the markup that closes the name's
+    (`**Password:** x`). Markup that belongs to the value (`*x*`, or a password that begins with a star) stays in it.
+    The end of the text when there is no value."""
+    for _ in range(6):  # bounded, so a line full of markup stays fast
+        while text[at:at + 1] in (" ", "\t"):
+            at += 1
+        if tag := A_TAG.match(text, at):
+            at = tag.end()
+            continue
+        run = RUN.match(text, at)
+        if run is None:
+            break
+        end = run.end()
+        if end == len(text) or text[end].isspace() or A_TAG.match(text, end):
+            at = end
+            continue
+        size = next((n for n in range(min(3, end - at), 0, -1)
+                     if text[at:at + n] == text[at] * n and _open(text, at, text[at:at + n])), 0)
+        if not size:
+            break
+        at += size
+        if NOTHING.match(text, at):  # (`KEY=`), a name on its own
+            return len(text)
+    return at
+
+
+def _wrapped_end(text: str, start: int) -> int:
+    """The end of a value in markup of its own (`a, b`, **a b** or <b>a, b</b>), whatever is inside. `start` when it has
+    none."""
+    if text[start - 1:start] == ">" and (tag := TAG_END.search(text, start, start + 4096)) \
+            and "\n" not in text[start:tag.start()]:
+        return tag.start()
+    run = RUN.match(text, start, start + 5)
+    for size in range(len(run.group(0)) if run else 0, 0, -1):
+        mark = text[start:start + size]
+        at = start + size
+        for _ in range(20):  # bounded, so a line full of markup stays fast
+            at = text.find(mark[::-1], at, start + 4096)
+            if at < 0 or "\n" in text[start:at]:
+                break
+            end = at + size
+            if at > start + size and ("`" in mark or not (text[at - 1].isspace() or text[end:end + 1].isalnum())):
+                return end
+            at = end
+    return start
+
+
+def _plain(text: str, start: int, inner: int, bare: str) -> str:
+    """What to look up in NOT_VALUES: the first word without a closing tag, and all of a value in backticks."""
+    return text[start:inner] if inner > start and text[start] == "`" else TAG_END.split(bare, maxsplit=1)[0]
+
+
+def _cut_markup(text: str, start: int, inner: int, end: int) -> int:
+    """Leaves out of a value the markup that closes something opened before its name: **Password: x** or
+    <li>PIN: 1</li>. Nothing before `inner` is looked at."""
+    if tag := TAG_END.search(text, max(start + 1, inner), end):
+        end = tag.start()
+    for run in ("`", "**", "__", "~~"):  # `password: x` was changed
+        at = text.find(run, max(start + 1, inner), end)
+        if at > 0 and _open(text, start, run) and (run == "`" or not (
+                text[at - 1].isspace() or text[at + 2:at + 3].isalnum())):
+            end = at
+    last = text[end - 1]
+    for size in (3, 2, 1) if last in "*_`~" else ():
+        if end - size > start and end - size >= inner and text[end - size:end] == last * size \
+                and _open(text, start, last * size):
+            return end - size
+    return end
+
+
 def _values(text: str, names: re.Pattern, values: re.Pattern, flags: bool = False) -> str:
     """Replaces the value after each secret name. A name that isn't secret is passed over, value and all
     untouched, so `Router admin: password=x` still finds the password."""
@@ -190,37 +304,88 @@ def _values(text: str, names: re.Pattern, values: re.Pattern, flags: bool = Fals
         at = m.end()
         name = m.group(1)
         quoted = flags or (m.start() > 0 and text[m.start() - 1] in "\"'")
-        if not (secret_name(name) or (quoted and name.lower() == "pwd")):  # "pwd": or --pwd: a password field
+        if not (secret_name(name) or (quoted and name.lower() == "pwd")  # "pwd": or --pwd: a password field
+                or (name.strip("_").lower() == "key" and SPACED.search(text, max(0, m.start() - 11), m.start()))):
             continue
-        v = values.match(text, m.end(), m.end() + 4096)  # bounded: a long line of fields stays linear
-        if v is not None and v.end() == m.end() + 4096 and not m.group(0).rstrip().endswith(":"):
+        sep = "" if flags else m.group(3)
+        if sep.endswith("=") and m.group(2)[:1] == "*" and not _open(text, m.start(), m.group(2)):
+            continue  # token *= 2: a sum, not markup
+        start = m.end() if flags else _past_markup(text, m.end())
+        spaced = start > m.end() or m.group(0)[-1:] in " \t"
+        v = values.match(text, start, start + 4096)  # bounded: a long line of fields stays linear
+        if v is None and sep == ":" and spaced:
+            v = SIGN_VALUE.match(text, start, start + 4096)
+        if v is not None and v.end() == start + 4096 and sep != ":":
             # a value longer than that runs to the end of its run (name: values find their own end below)
-            quoted_value = text[m.end():m.end() + 1] in ("\"", "'")
-            v = (QUOTED_VALUE if quoted_value else LONG_VALUE).match(text, m.end())
+            quoted_value = text[start:start + 1] in ("\"", "'")
+            v = (QUOTED_VALUE if quoted_value else LONG_VALUE).match(text, start)
         if v is None:
             continue
-        plain = v.group(0).strip("\"'").lower()
-        if v.group(0).startswith(MARK) or plain in NOT_VALUES or plain in SHELL_VALUES:
+        bare = v.group(0)
+        inner = _wrapped_end(text, start)
+        plain = _plain(text, start, inner, bare).strip("\"'*_`~").lower()
+        if bare.lstrip("*_`~").startswith(MARK) or plain in NOT_VALUES or plain in SHELL_VALUES:
             continue
         if name.lower() == "pwd" and not secret_name(name) and not flags and (
-                CODE.fullmatch(v.group(0)) or FOLDER.match(plain)):
+                CODE.fullmatch(bare) or FOLDER.match(plain)):
             continue  # os.environ["PWD"] = os.getcwd() or "/home/x": the folder, not a password
-        if name.lower() == "pwd" and SHELL_VAR.fullmatch(v.group(0).strip("\"'")):
+        if name.lower() == "pwd" and SHELL_VAR.fullmatch(bare.strip("\"'")):
             continue
         end = v.end()
-        bare = v.group(0)
-        sep = m.group(0)[len(name):].strip(" \t\"']")
-        if bare[:1] in "\"'":
-            pass  # a quoted value ends at its quote
-        elif sep == ":" and m.group(0)[-1:] in " \t":  # "name: words"
-            end = _phrase_end(text, v.start())
-        elif sep == ":" and not _in_url(text, m.start()):  # password:Tr0ub4dor&3 is one value
-            end = v.start() + len(_trim(ATTACHED.match(text, v.start()).group(0)))
-        elif not bare.endswith(MARK):
-            end = v.start() + max(1, len(_trim(bare)))
-        out += [text[pos:v.start()], MARK]
+        if bare[:1] not in "\"'":  # a quoted value ends at its quote
+            if sep == ":" and spaced:  # "name: words"
+                end = _phrase_end(text, start, inner)
+            elif sep == ":" and not _in_url(text, m.start()):  # password:Tr0ub4dor&3 is one value
+                end = max(inner, start + len(_trim(ATTACHED.match(text, start).group(0))))
+            elif not bare.endswith(MARK):
+                end = max(inner, start + max(1, len(_trim(bare))))
+            end = _cut_markup(text, start, inner, end)
+        out += [text[pos:start], MARK]
         pos = at = end
     out.append(text[pos:])
+    return "".join(out)
+
+
+def _first_word(value: str) -> str:
+    """The word to look up when a value may be ordinary text. A value in backticks is never that, so it counts whole."""
+    found = [value] if value.startswith("`") else value.split(None, 1) or [""]
+    return found[0].strip(".,;:!\"'*_`~").lower()
+
+
+def _secret_label(cell: str) -> bool:
+    """Whether a table cell names a secret: Wifi password, **API key**, PIN:."""
+    label = re.sub(r"\s*\([^()]*\)$", "", A_TAG.sub("", cell[:300]).strip(" \t*_`~:"))
+    parts = label.split()
+    if not 1 <= len(parts) <= 6:
+        return False
+    return (secret_name(parts[-1]) or ENDS_IN_LABEL.search(label) is not None
+            or tuple(p.lower() for p in parts[-2:]) in PAIRS - {("session", "id"), ("key", "id")})
+
+
+def _row(m: re.Match) -> str:
+    """A table row, with the cell after each secret name redacted. Among headings, and after other cells, where the name
+    may be a heading itself, only a value that has a digit or a sign goes."""
+    row, text = m.group(0), m.string
+    above = text.rfind("\n", 0, max(0, m.start() - 1)) + 1
+    body = m.start() > 0 and text[above:m.start()].lstrip(" \t>").startswith("|")
+    heading = RULE.match(text, m.end()) is not None
+    out, pos = [], 0
+    after = sure = False
+    first = True
+    for cell in CELL.finditer(row):
+        value = cell.group(1)
+        bare = A_TAG.sub("", value).strip(" \t*_`~")
+        word = _first_word(bare if "`" not in value else value.strip())
+        if after and bare and not bare.startswith(MARK) and word not in NOT_VALUES and (sure or SIGNS.search(bare)):
+            begin = cell.start(1) + len(value) - len(value.lstrip(" \t"))
+            out += [row[pos:begin], MARK]
+            pos = begin + len(value.strip(" \t"))
+            after = False
+        else:
+            after = _secret_label(value)
+            sure = not heading and (first or body)
+        first = first and not bare
+    out.append(row[pos:])
     return "".join(out)
 
 
@@ -248,10 +413,10 @@ def _url(m: re.Match) -> str:
     return redact_url(url[:len(url) - cut]) + ")" * cut
 
 
-def _phrase_end(text: str, start: int) -> int:
-    """Where a several-word value that begins at `start` ends. A closing bracket whose opener is inside the
-    phrase belongs to it ("abc123 (expires tomorrow)"). Trailing spaces stay outside."""
-    at = start + 1
+def _phrase_end(text: str, start: int, inner: int = 0) -> int:
+    """Where a several-word value that begins at `start` ends, `inner` at the earliest. A closing bracket whose
+    opener is inside the phrase belongs to it ("abc123 (expires tomorrow)"). Trailing spaces stay outside."""
+    at = max(start + 1, inner)
     for _ in range(50):  # bounded, so a line full of brackets stays fast
         stop = PHRASE_END.search(text, at)
         if stop is None:
@@ -297,20 +462,58 @@ SEED_PROSE = {"in", "the", "a", "an", "my", "is", "on", "at", "not", "none", "st
 
 
 def _seed(m: re.Match) -> str:
-    first = m.group(2).split(None, 1)[0].strip(".,;:!\"'").lower() if m.group(2).strip() else ""
-    if m.group(2).startswith(MARK) or first in SEED_PROSE:
+    first = _first_word(m.group(2))
+    if m.group(2).lstrip("*_`~").startswith(MARK) or first in SEED_PROSE or not m.group(2).strip(" \t\r*_`~"):
         return m.group(0)
     return f"{m.group(1)}{MARK}"
 
 
-def _prose(m: re.Match) -> str:
-    if m.group(2).startswith(MARK) or m.group(2).strip(".,;:!\"'").lower() in NOT_VALUES:
-        return m.group(0)
-    return f"{m.group(1)}{MARK}"
+def _prose(text: str) -> str:
+    """ "My password is x", "Password for the wifi: x y": one word after "is", and words after a colon."""
+    out, pos, at = [], 0, 0
+    while (m := PROSE.search(text, at)) is not None:
+        at = m.end()
+        start = _past_markup(text, m.end())
+        v = LONG_WORD.match(text, start)
+        if v is None:
+            continue
+        inner = _wrapped_end(text, start)
+        plain = _plain(text, start, inner, v.group(0)).strip(".,;:!\"'*_`~").lower()
+        if v.group(0).lstrip("*_`~").startswith(MARK) or plain in NOT_VALUES or v.group(0) == "|":
+            continue
+        end = max(v.end(), inner)
+        if m.group(1) or m.group(2):
+            end = max(end, _phrase_end(text, start, inner))
+        end = _cut_markup(text, start, inner, end)
+        out += [text[pos:start], MARK]
+        pos = at = end
+    out.append(text[pos:])
+    return "".join(out)
+
+
+def _halves(text: str) -> str:
+    """Finishes what an older redactor left half done: `**Password:[redacted] hunter2` is `**Password:** [redacted]`."""
+    out, pos, at = [], 0, 0
+    while (m := HALF.search(text, at)) is not None:
+        at = m.end()
+        if text.startswith(MARK, at) or text[at:at + 40].split()[0].strip(".,;:!\"'*_`~").lower() in NOT_VALUES:
+            continue
+        opened, label = m.groups()
+        closing = f"</{opened[1:]}" if opened[0] == "<" else opened
+        end = _phrase_end(text, m.end())
+        if text[m.end():end].endswith(closing):  # **password:x y**
+            out += [text[pos:m.start()], opened, label, MARK, closing]
+        else:
+            out += [text[pos:m.start()], opened, label, closing, " ", MARK]
+        pos = at = end
+    out.append(text[pos:])
+    return "".join(out)
 
 
 def _auth(m: re.Match) -> str:
-    value = m.group(2)
+    if m.group(2).strip("*_`~") == MARK:
+        return m.group(0)
+    value = m.group(2).strip("*_`~")
     if re.fullmatch(r"[a-z]+(?:\s+[a-z]+)?", value):  # "Authorization: pending from the bank" is prose
         return m.group(0)
     return f"{m.group(1)}{MARK}"
@@ -325,18 +528,20 @@ def redact(text: str) -> str:
     text = COOKIE_HEADER.sub(lambda m: f"{m.group(1)}{MARK}", text)
     text = BEARER.sub(lambda m: f"{m.group(1)} {MARK}", text)
     for command in COMMANDS:
-        text = command.sub(lambda m: m.group(0) if m.group(2).startswith(MARK) else f"{m.group(1)}{MARK}", text)
+        text = command.sub(lambda m: m.group(0) if m.group(2).lstrip("*_`~").startswith(MARK)
+                           else f"{m.group(1)}{MARK}", text)
     text = FISH_SET.sub(lambda m: f"{m.group(1)}{m.group(2)}{m.group(3)}{MARK}"
                         if secret_name(m.group(2)) and not m.group(4).startswith(MARK) else m.group(0), text)
+    text = ROW.sub(_row, text)
     text = _values(text, NAME_SEP, VALUE)
     text = _values(text, FLAG_SEP, FLAG_VALUE, flags=True)
     text = SEED.sub(_seed, text)
-    text = PROSE.sub(_prose, text)
+    text = _prose(text)
     text = PIN.sub(lambda m: f"{m.group(1)}{MARK}", text)
     text = BASE64.sub(MARK, text)
     text = SLASHED_KEY.sub(lambda m: m.group(0) if _wordy(m.group(0)) else MARK, text)
     text = RANDOM.sub(_random, text)
-    return text
+    return _halves(text)
 
 
 def redact_url(url: str, depth: int = 0) -> str:

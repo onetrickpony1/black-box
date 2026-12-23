@@ -423,6 +423,9 @@
   that was already waiting when you update has it posted once more first.
 - **A Signal message waits for your own yes.** The chat could answer its own question about it. Your answer is now checked, as
   it is for an email, and one "yes" never sends both an email and a message.
+- **Passwords after a bold label are taken out.** `**Password:** x` was stored with the password in it, and so were names in
+  italics, code, HTML tags and table rows, "API key: x" in two words, Stripe keys and PGP private keys. Run `black-box scrub`
+  once: it clears them from the day records you already have.
 - **It starts on Python 3.11 again.** Two lines only worked from 3.12.
 - **On Windows it says that it doesn't run there yet.** It started before, but `forget` left things behind.
 - Turning a job off worked but reported an error, so the chat said it hadn't. Turning the check-in off now takes its

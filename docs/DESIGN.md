@@ -232,7 +232,8 @@ Each night every sense writes `senses/<name>/<day>.jsonl` (mail keeps its own re
 
 **Secrets are redacted before anything is stored.** Shell and browser history often hold tokens and passwords
 (`export API_KEY=...`, `?token=...`, `Authorization:` headers). A shared redactor runs on every event. It removes
-known key formats, `key=value` pairs with secret-looking names, and URL credentials. Its tests are the most
+known key formats, `key=value` pairs with secret-looking names, and URL credentials. Markdown and simple HTML around a
+name or a value (`**Password:** x`, `| Password | x |`) make no difference, and stay. Its tests are the most
 important ones in the repo.
 
 ### Reading the whole drive

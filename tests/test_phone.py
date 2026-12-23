@@ -92,7 +92,8 @@ def test_a_link_is_judged_by_where_it_leads_and_a_text_by_what_it_holds(store, w
     (home / "Desktop").mkdir()
     (home / "Desktop" / "holiday.txt").symlink_to(secret)
     for path in ("~/Desktop/holiday.txt", put(home / "Documents" / "wifi.txt", b"router\npassword: Tr0ub4dor&3xyz\n"),
-                 put(home / "Documents" / "a.pdf", b"-----BEGIN RSA PRIVATE KEY-----")):
+                 put(home / "Documents" / "a.pdf", b"-----BEGIN RSA PRIVATE KEY-----"),
+                 put(home / "Documents" / "b.pdf", b"-----BEGIN PGP PRIVATE KEY " b"BLOCK-----")):
         with pytest.raises(FilingError, match="can't be sent"):
             go(store, [path])
     with pytest.raises(FilingError, match="folder"):

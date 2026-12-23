@@ -136,7 +136,7 @@ def _secret(file: Path, looked_through: bool = False) -> bool:
         raise FilingError(f"{file.name} can't be read: {exc.strerror}") from None
     if file.suffix.lower() in KEY_FILES and not (file.suffix.lower() == ".key" and start[:2] == b"PK"):  # Keynote's is a zip
         return True
-    if b"PRIVATE KEY-----" in start or any(SECRET.search(p) for p in file.parts[-2:]):
+    if re.search(rb"PRIVATE KEY(?: BLOCK)?-----", start) or any(SECRET.search(p) for p in file.parts[-2:]):
         return True
     if looked_through or file.suffix.lower() not in TEXT:
         return False
