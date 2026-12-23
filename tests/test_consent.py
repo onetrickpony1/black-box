@@ -52,7 +52,8 @@ def sends(store, item, *texts, after=timedelta(minutes=1)):
 @pytest.mark.parametrize("text", [
     "yes", "Yes!", "yep", "yes please", "ok", "OK, send", "send it", "Send it to Jane", "looks good", "Looks good, thanks", "perfect",
     "go ahead", "do it", "👍", "👍🏽", "sure", "try again", "again", "that works", "no changes, send it", "all good", "ja", "sì",
-    "Yes, and add milk to the list", "[Voice message, transcribed]\nyes send it", "send Jane's email now", "not bad, send it"])
+    "go on", "go on then", "ship it", "I'm happy with that", "Yes, go ahead and send it", "yes, looks good to me", "of course",
+    "yes and remind me tomorrow to call the bank", "Yes please, and also remind me to cancel the gym.", "[Voice message, transcribed]\nyes send it", "send Jane's email now", "not bad, send it"])
 def test_a_plain_yes_is_enough_with_one_waiting(store, text):
     assert sends(store, email(store, JANE), text)
 
@@ -60,7 +61,12 @@ def test_a_plain_yes_is_enough_with_one_waiting(store, text):
 @pytest.mark.parametrize("text", [
     "and add milk", "no", "don't send it", "not yet", "wait", "👎", "good news from the bank", "what do I do about the boiler",
     "send it later", "send Sam the photo", "is that the right address?", "Did she say yes?", "yes but don't send it yet", "thanks",
-    "I sent it myself", "I'm at work"])
+    "I sent it myself", "I'm at work", "I'm good", "send it to me", "send it to Bob", "she said yes",
+    "yes?", "yes but change friday to saturday", "yes, but make it 5pm", "yes after you fix the typo", "yes change the subject first",
+    "yes, when I say so", "yes tomorrow", "👍 but later", "yes on Friday", "yes, from my other account", "yes in an hour", "👍 5pm",
+    "yes if Sam agrees", "ok once it's Monday", "yes, just two", "Yes, and add milk to the list", "yes and remind me tomorrow",
+    "yes and remind me tomorrow to send it", "yes and remind me to call Jane first", "yes and change it and remind me to call the bank",
+    "yes and remind me to call the bank, but make it 5pm"])
 def test_something_else_is_no_yes(store, text):
     assert not sends(store, email(store, JANE), text)
 
@@ -69,7 +75,24 @@ def test_a_no_after_a_yes_stands_and_a_yes_after_a_no_counts(store):
     item = email(store, JANE)
     assert not sends(store, item, "yes", "no wait")
     assert sends(store, item, "no wait", "yes")
-    assert sends(store, item, "yes", "and add milk")
+    assert sends(store, item, "yes", "and add milk") and sends(store, item, "yes", "remind me tomorrow to call the bank")
+    for text in ("but make it 5pm", "yes?", "tomorrow", "yes, with the new date", "👍 on Friday"):
+        assert not sends(store, item, "yes", text), text
+
+
+def test_a_change_is_told_to_the_chat(store):
+    said.heard("yes but change friday to saturday", NOW + timedelta(minutes=1))
+    with pytest.raises(FilingError, match="call send_email again with the new text"):
+        consent.check(store, email(store, JANE))
+
+
+def test_a_day_in_the_subject_is_no_name_for_it(store):
+    dinner = email(store, {**JANE, "subject": "Dinner Friday 12"})
+    assert not sends(store, dinner, "yes friday") and not sends(store, dinner, "yes 12") and sends(store, dinner, "yes, send it")
+
+
+def test_someone_with_an_everyday_word_for_a_name_can_be_named(store):
+    assert sends(store, signal(store, "Will"), "yes, send it to Will")
 
 
 def test_with_an_email_and_a_message_waiting_it_has_to_say_which(store):
@@ -80,9 +103,9 @@ def test_with_an_email_and_a_message_waiting_it_has_to_say_which(store):
         assert sends(store, jane, text) and not sends(store, bob, text), text
     for text in ("yes to Bob", "bob", "the signal one"):
         assert sends(store, bob, text) and not sends(store, jane, text), text
-    for text in ("both", "send both", "yes to all", "Yes, both please", "send them all", "all of them, ok"):
+    for text in ("both", "send both", "yes to all", "Yes, both please", "send them all", "all of them, ok", "both look good"):
         assert sends(store, jane, text) and sends(store, bob, text), text
-    for text in ("don't send both", "send the email to Bob"):
+    for text in ("don't send both", "send the email to Bob", "yes to Jane but make it 5pm", "both, but tomorrow"):
         assert not sends(store, jane, text) and not sends(store, bob, text), text
     assert sends(store, jane, "yes to Jane", "not Bob's") and not sends(store, bob, "yes to Jane", "not Bob's")
 

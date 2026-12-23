@@ -336,7 +336,9 @@ login before saving it.
   As with any mail program, Gmail may put the computer's internet address in the headers; its name isn't given.
 - **Whose yes, and to what** (`consent.py`, before an email or a Signal message goes out). A tap is a yes to the one it is under. A typed yes
   comes from `said.json`, must be newer than the moment the question was really up (`shown` in `suggestions.json`), and has
-  to agree in plain words: "send it" or "looks good" do, "and add milk" doesn't, and a "no" or "wait" after it stops it.
+  to agree and say nothing else: "send it" or "looks good" do. Every word has to be a known one, so "yes?", "yes but make it
+  5pm" and "yes tomorrow" are refused, and the chat is told to make the change or ask again. Only "and remind me to ..." may
+  follow, when nothing in it can be about what is sent. A "no", "wait" or change after a yes stops it.
   What counts is what was waiting when it was written, so one "yes" never sends two: with several it has to name one by its
   person, address or subject, be a reply to its question, or say both or all. Another offer posted after the question counts
   as waiting too. Otherwise nothing is sent and the chat is told what to ask. Not covered: a message that waited in the

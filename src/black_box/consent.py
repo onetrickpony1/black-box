@@ -4,7 +4,8 @@ The chat's Claude decides what the owner meant, and it reads strangers' mail and
 back, so outbox.py and texts.py both ask here first. The yes is a tap under that question, or a message from the owner that:
 
 - came after that question was really posted (`shown` in suggestions.json, kept by `suggestions.push_new`),
-- agrees: "yes", "send it", "looks good", and not "no", "wait" or something else altogether,
+- agrees and says nothing else: "yes", "send it", "looks good". Every word has to be a known one, so a condition, a change or a
+  later time ("yes but make it 5pm", "yes tomorrow", "yes?") is no yes, however it is put,
 - can only mean that one. What counts is what was waiting when they wrote it. With several, it has to name the one meant (its
   person, address or subject), be a reply to its question, or say both or all.
 
@@ -24,18 +25,33 @@ tapped: ContextVar[bool] = ContextVar("tapped", default=False)  # the yes is a t
 EMAIL, SIGNAL = "send_email", "signal_message"
 KINDS = {EMAIL: {"email", "mail", "send"}, SIGNAL: {"signal", "send"}}  # what each can be called, when the others can't
 YES = {"yes", "yep", "yeah", "yup", "yea", "yess", "ya", "y", "ja", "oui", "si", "iva"}
-# these agree only when the message says nothing else: "looks good", not "good news from the bank"
 AGREES = {"send", "sure", "ok", "okay", "k", "kk", "good", "great", "perfect", "fine", "nice", "correct", "right", "exactly", "works",
           "excellent", "lovely", "cool", "alright", "absolutely", "definitely", "confirm", "confirmed", "approve", "approved",
-          "proceed", "lgtm", "retry"}
-FILLER = {"ahead", "each", "everything", "just", "look", "looks", "sounds", "thank", "thanks", "try", "very", "really", "two", "three"}
-PHRASES = re.compile(r"\b(?:do (?:it|that)|go ahead|go for it|try (?:it |that )?again)\b|^(?:go|again)$")
-NOT_NOW = {"what", "which", "who", "whom", "when", "why", "how", "where", "later", "tomorrow", "tonight"}
+          "proceed", "lgtm", "retry", "happy", "agreed"}
+# what may stand beside a yes. Any other word may be a change to what is sent, so then they are asked again
+SMALL = {"a", "all", "also", "and", "as", "away", "both", "can", "cheers", "do", "each", "everything", "her", "him", "is", "it", "its",
+         "just", "lot", "look", "looks", "may", "much", "now", "off", "one", "out", "please", "really", "so", "sounds", "thank",
+         "thanks", "that", "thats", "the", "them", "then", "this", "to", "very", "you", "again"}
+PHRASES = re.compile(r"\b(?:do (?:it|that)|go ahead|go for it|go on|ship it|of course|try (?:it |that )?again"
+                     r"|im (?:very |really |quite )?(?:happy|fine|ok|okay|good) with (?:it|that|this)"
+                     r"|(?:good|great|fine|perfect|right|ok|okay) (?:to|by|with|for) me)\b|^(?:go|again)$")
+BESIDE = re.compile(r"\b(?:for me|the (?:message|reply))\b")
+# a change, a condition or another time: it stops a yes from before it too
+HOLDS = {"actually", "after", "before", "but", "change", "changed", "delete", "edit", "except", "first", "fix", "hang", "if",
+         "instead", "later", "make", "mistake", "once", "only", "pause", "rather", "remove", "replace", "should", "till", "tomorrow",
+         "tonight", "typo", "unless", "until", "when", "without", "wrong"}
+DATES = set("""monday tuesday wednesday thursday friday saturday sunday january february march april may june july august
+september october november december""".split())  # in a subject, they are as likely a change as a name for it
+# "and remind me tomorrow to call the bank" at the end is something else they want, as long as nothing in it can be about this
+ASIDE = re.compile(r"(?i)(?:^|\b(?:and|also)\s)\s*(?:(?:and|also|please|then)\s+)*remind me\b"
+                   r"([^,.;:!?\n]*\bto\s+\w+\s+\w[^,.;:!?\n]*)[.!]*\s*$")
+ABOUT_THIS = {"it", "this", "that", "them", "him", "her", "one", "so", "again", "send", "sending", "sent", "email", "mail", "message",
+              "text", "reply", "answer", "signal"}
 NO = re.compile(r"\b(?:no|not|nope|nah|dont|never|wait|stop|hold|cancel|nee|non)\b")
 NO_BUTS = re.compile(r"(?i)\b(?:no (?:problem|worries|changes?|mistakes?|typos?)|not bad)\b")  # says OK
 ALL = re.compile(r"\b(?:all of (?:them|those|these)|send each|all (?:two|three|four)|(?:yes|send|ok to|okay to)(?: to)?"
                  r"(?: them)? (?:all|everything)(?= please| thanks|$))\b")
-THUMBS, REFUSALS = re.compile("[👍👌✅✔🆗💯]"), re.compile("[👎❌🛑✋🚫⛔]")
+THUMBS, REFUSALS = re.compile("[👍👌✅✔🆗💯]"), re.compile("[👎❌🛑✋🚫⛔🤔]")
 QUOTE = re.compile(r"\[The user is replying to [^\n«]*(?:«([^»]*)»)?")  # wrong-number puts the message they reply to before theirs
 CUT = re.compile(r" … \((?:at least )?\d+ characters left out\) … ")
 
@@ -59,12 +75,15 @@ def check(store: Store, item: dict) -> None:
         others = [i for i in items if i["id"] != item["id"] and _rival(i, item, shown, at)]
         own, shared, theirs = _names(item, others)
         spoken, quoted = _split(text)
+        known = own | shared | theirs | set(_words(str((item.get("data") or {}).get("name") or ""))) - HOLDS
+        spoken = _without_aside(spoken, known)
         about = _means(spoken, quoted, item, others, own, theirs, items)
-        if _refuses(spoken):
+        agrees = _agrees(spoken, known, bool(others) and about is True and quoted is None)
+        if _refuses(spoken) or not agrees and _opens(spoken):
             if about is False:
                 continue  # a no to another one
             break
-        if _agrees(spoken, own | shared | theirs, bool(others) and about is True):
+        if agrees:
             if about:
                 return
             unclear = unclear or others
@@ -77,8 +96,10 @@ def check(store: Store, item: dict) -> None:
         raise FilingError("nothing was sent: these were waiting together, and what they wrote isn't a clear yes to this one: "
                           + "; ".join(f"{i['id']} ({_called(i)})" for i in there) + ". If they named another, answer that one. "
                           f"Otherwise ask them in one line which: they can say who it is to{tap}")
-    raise FilingError(f"nothing was sent: what they wrote since isn't a plain yes to this {what}. Ask them in one line whether to "
-                      f"send the {_called(item)}: a \"yes\"{' or a tap on 👍 under it' if what == 'email' else ''} sends it")
+    tool, tap = ("send_email", " or a tap on 👍 under it") if what == "email" else ("message_person", "")
+    raise FilingError(f"nothing was sent: what they wrote since isn't a plain yes to this {what} as it is. If they want it "
+                      f"changed, call {tool} again with the new text. Otherwise ask them in one line whether to send the "
+                      f"{_called(item)} as it is: a \"yes\"{tap} sends it")
 
 
 def _time(value: object) -> datetime | None:
@@ -131,9 +152,10 @@ def _names(item: dict, others: list[dict]) -> tuple[set[str], set[str], set[str]
 
     def marks(i: dict) -> set[str]:
         data = i.get("data") or {}
-        given = [data.get("name"), data.get("to"), data.get("subject")] if i["action"] in KINDS else [i.get("text")]
-        found = {w for w in _words(" ".join(str(g or "") for g in given)) if len(w) > 1}
-        return found - said.COMMON - YES - AGREES - FILLER - NOT_NOW - {"may"} | KINDS.get(i["action"], set())
+        whom, about = (f"{data.get('name') or ''} {data.get('to') or ''}", data.get("subject")) if i["action"] in KINDS else (
+            "", i.get("text"))
+        found = set(_words(whom)) | {w for w in _words(str(about or "")) if not w.isdigit()} - DATES
+        return {w for w in found if len(w) > 1} - said.COMMON - YES - AGREES - SMALL - HOLDS | KINDS.get(i["action"], set())
 
     mine, theirs = marks(item), set().union(*map(marks, others))
     return mine - theirs, mine & theirs, theirs - mine
@@ -184,22 +206,33 @@ def _means(spoken: str, quoted: str | None, item: dict, others: list[dict], own:
     return mine if mine != _has(theirs, spoken) else None
 
 
+def _without_aside(spoken: str, known: set[str]) -> str:
+    """What they wrote without a reminder they ask for in the same breath."""
+    aside = ASIDE.search(spoken)
+    if aside is None or _has(known | ABOUT_THIS | HOLDS - {"later", "tomorrow", "tonight"}, aside[1]):
+        return spoken
+    return spoken[:aside.start()]
+
+
 def _refuses(spoken: str) -> bool:
-    return bool(REFUSALS.search(spoken) or NO.search(" ".join(_words(spoken))))
+    words = _words(spoken)
+    return bool(REFUSALS.search(spoken) or NO.search(" ".join(words)) or HOLDS & set(words))
+
+
+def _opens(spoken: str) -> bool:
+    return bool(THUMBS.search(spoken) or YES & set(_words(spoken)[:1]))
 
 
 def _agrees(spoken: str, known: set[str], picked: bool) -> bool:
-    """Whether it is a yes. known: the words that name what was waiting. picked: they named this one among several, which is an
-    answer too ("Jane's")."""
-    from . import said
-
-    words = _words(spoken)
-    if THUMBS.search(spoken) or words and words[0] in YES:
-        return True
+    """Whether it is a yes and nothing more. known: the words that name what was waiting. picked: they named this one among
+    several, which is an answer too ("Jane's")."""
     if "?" in spoken:
         return False
-    if YES & set(words):
-        return True
-    left = {w for w in words if (len(w) > 2 or w.isdigit()) and w not in said.COMMON | AGREES | FILLER and not _has(known, w)}
-    return not left and not NOT_NOW & set(words) and (
-        picked or bool(AGREES & set(words)) or bool(PHRASES.search(" ".join(words))))
+    text, agreed = " ".join(_words(spoken)), bool(THUMBS.search(spoken))
+    for phrase in (ALL, PHRASES):
+        text, found = phrase.subn(" ", text)
+        agreed = agreed or found > 0
+    words = set(BESIDE.sub(" ", text).split())
+    if any(w not in YES | AGREES | SMALL and not _has(known, w) for w in words):
+        return False
+    return agreed or bool(words & (YES | AGREES)) or picked and bool(words)

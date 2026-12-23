@@ -418,7 +418,8 @@
 
 ### Fixes
 - **One "yes" never sends two emails.** It counted for every email that was waiting, and so did a message you wrote before
-  the email was posted. With several waiting, tap the one you mean, say who it is to, or say "send both". A "yes" to an email
+  the email was posted. With several waiting, tap the one you mean, say who it is to, or say "send both". "Yes, but make it 5pm"
+  or "yes, tomorrow" doesn't send it as it is. A "yes" to an email
   that was already waiting when you update has it posted once more first.
 - **A Signal message waits for your own yes.** The chat could answer its own question about it. Your answer is now checked, as
   it is for an email, and one "yes" never sends both an email and a message.
