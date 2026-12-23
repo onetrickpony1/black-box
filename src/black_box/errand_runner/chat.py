@@ -364,7 +364,7 @@ def answer(store, text: str, which: str = "") -> str:
         raise ErrandError(f"\"{name_of(folder)}\" isn't waiting for an answer: use tell_errand to pass this on")
     write_json(folder / ANSWER, {"n": question.get("n"), "answer": text,
                                  "at": datetime.now().isoformat(timespec="seconds")})
-    _settle(store, folder, question.get("n"), text)
+    _settle(store, folder, question.get("n"), _state(text, question))
     return f"\"{name_of(folder)}\" has the answer ({text}). {ON_IT}"
 
 
@@ -381,16 +381,26 @@ def _too_late(store) -> str:
     return ""
 
 
-def _settle(store, folder: Path, n, text: str, state: str = "") -> None:
+def _state(text: str, question: dict) -> str:
+    """How an answered question's suggestion ends. A no that turns nothing down ("no" to "Do you have a loyalty card?")
+    is shown neither as a yes nor as a no."""
+    from .session import picked, said_no, turned_down
+
+    asked, choices = str(question.get("text") or ""), question.get("choices") or []
+    if turned_down(text, str(question.get("kind") or ""), asked, choices):
+        return "declined"
+    return "closed" if said_no(text) and not picked(text, choices) else "accepted"
+
+
+def _settle(store, folder: Path, n, state: str) -> None:
     """Closes the question's suggestion, so a later bare yes or no doesn't land on it. n is "next" for the one at the
     end."""
     from .. import suggestions
-    from .session import said_no
 
     key = (next_step.key(folder) if n == "next" else f"errand|{folder.name}|{n}").casefold()
     for item in suggestions._load(store):
         if item.get("key") == key and item.get("state") == "open":
-            suggestions.settle(store, item["id"], state or ("declined" if said_no(text) else "accepted"))
+            suggestions.settle(store, item["id"], state)
 
 
 def tell(store, text: str, which: str = "") -> str:
@@ -495,7 +505,7 @@ def follow_up(store, text: str, dry_run: bool | None = None, launcher=launch, no
                      **({"again": True, "tries": int(run.get("tries") or 1) + 1,
                         "worked": result.get("outcome") in ("done", "ready")} if again else {}))
     if not offered:
-        _settle(store, last, "next", "", "closed")
+        _settle(store, last, "next", "closed")
     how = launcher(folder)
     return {"id": folder.name, "name": label, "follows": last.name, "started": how, "dry_run": dry,
             "say": ON_IT}

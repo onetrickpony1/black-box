@@ -1411,6 +1411,48 @@ def test_a_no_with_more_words_is_still_a_no(store):
     assert "said no" in reply and "try 8pm" in reply
 
 
+COURSES = ["No starter", "With a starter"]
+
+
+@pytest.mark.parametrize("kind, question, choices, said, told, state", [
+    ("info", "Do you have a loyalty card there?", None, "no", "answered: no", "closed"),
+    ("info", "Any allergies?", None, "nope, none", "answered: nope, none", "closed"),
+    ("info", "Which size?", None, "Large", "answered: Large", "accepted"),
+    ("choose", "The set menu comes in two ways. Which one?", COURSES, "no starter", "chose: No starter", "accepted"),
+    ("choose", "The set menu comes in two ways. Which one?", COURSES, "no", "said no", "declined"),
+    ("choose", "When should the plan be cancelled?", ["Cancel now", "At the end of May"], "cancel now", "chose: Cancel now",
+     "accepted"),
+    ("choose", "20:00 is gone. What now?", ["21:30", "Cancel"], "cancel", "chose: Cancel. Go by that", "accepted"),
+    ("approve", "Cancel the gym membership from 1 January?", None, "cancel it", "isn't a plain yes", "closed"),
+    ("approve", "Cancel the gym membership from 1 January?", None, "no", "said no", "declined"),
+    ("approve", "Cancel the gym membership from 1 January?", None, "don't cancel it", "said no", "declined"),
+    ("approve", "Book it for 20:00? You can cancel until Friday.", None, "cancel", "said no", "declined")])
+def test_a_no_turns_down_only_what_was_asked(store, kind, question, choices, said, told, state):
+    folder = errand(store)
+    (folder / STATUS).write_text(json.dumps({"state": "running", "pid": os.getpid()}))
+    s, d = session(folder, {(1, 1): CONFIRM})
+
+    def ask(folder, n, text, *args, **kw):
+        suggestions.add(store, "errand", text, {"folder": str(folder), "n": n}, f"errand|{folder.name}|{n}")
+        chat.answer(store, said)
+        return ""
+    s.channel.ask = ask
+    assert told in s.ask_owner(question, kind, choices).text
+    assert json.loads((store.root / "suggestions.json").read_text())[-1]["state"] == state
+    s.click(1, 1, "Confirm", commits=True)
+    assert (d.done == [("click", 1, 1)]) is (said == "cancel now")  # and nothing that begins with a no allows a final step
+
+
+@pytest.mark.parametrize("said", ["the first one", "Don't book it"])
+def test_picking_a_choice_that_says_no_allows_nothing_final(store, said):
+    folder = errand(store)
+    s, d = session(folder, {(1, 1): CONFIRM})
+    answer_when_asked(folder, said)
+    told = s.ask_owner("Only 22:00 is left. Which?", "choose", ["Don't book it", "22:00"]).text
+    assert "chose: Don't book it" in told and "you may now click" not in told
+    assert "Refused" in s.click(1, 1, "Confirm", commits=True).text and d.done == []
+
+
 @pytest.mark.parametrize("said, ok", [("the second one", True), ("21:30 please", True), ("neither", False),
                                       ("wait", False), ("21:30 but outside", False)])
 def test_a_choice_is_a_go_ahead_only_when_it_names_one(store, said, ok):

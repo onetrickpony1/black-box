@@ -69,6 +69,7 @@ YES_WORDS = {"yes", "y", "yeah", "yep", "yup", "ya", "ok", "okay", "k", "sure", 
 STRONG_YES = {"yes", "y", "yeah", "yep", "yup", "ya", "ok", "okay", "k", "sure", "go", "do", "confirm", "confirmed",
               "book", "fine", "absolutely", "definitely", "correct", "perfect", "👍", "✅"}
 NO_WORDS = {"no", "n", "nope", "nah", "don't", "dont", "cancel"}
+CANCELS = re.compile(r"(?<!free )(?<!can )(?<!can still )\bcancel", re.IGNORECASE)  # a question about cancelling something
 ORDINALS = {"first": 0, "1st": 0, "1": 0, "second": 1, "2nd": 1, "2": 1, "third": 2, "3rd": 2, "3": 2,
             "fourth": 3, "4th": 3, "4": 3, "fifth": 4, "5th": 4, "5": 4, "sixth": 5, "6th": 5, "6": 5}
 FILLER = {"the", "one", "please", "ok", "okay", "yes", "that", "go", "with", "for", "pick", "take", "i'll", "let's"}
@@ -108,10 +109,11 @@ def plain_yes(text: str) -> bool:
         and not _doubtful(text) and not ASKS_BACK.fullmatch(" ".join(words))
 
 
-def said_no(text: str) -> bool:
-    """Whether an answer starts with a no ("no", "nah", "no, try 8pm", "don't")."""
+def said_no(text: str, question: str = "") -> bool:
+    """Whether an answer starts with a no ("no", "nah", "no, try 8pm", "don't"). "Cancel it" is none to a question that is
+    itself about cancelling something: there it can mean either."""
     words = _words(text)
-    return bool(words) and words[0] in NO_WORDS
+    return bool(words) and words[0] in NO_WORDS and not (words[0] == "cancel" and CANCELS.search(question))
 
 
 def picked(text: str, choices: list[str]) -> str:
@@ -130,6 +132,14 @@ def picked(text: str, choices: list[str]) -> str:
     if len(named) > 1:  # "Menu C" and "Menu C+" have the same words: only the symbols tell them apart
         named = [c for c in named if _symbols(c) == _symbols(text)]
     return named[0] if len(named) == 1 else ""
+
+
+def turned_down(text: str, kind: str, question: str, choices: list[str]) -> bool:
+    """Whether an answer says no to what an errand asked. To a question for a fact a no is an answer like any other, and
+    one of the choices may begin with a no itself ("No starter")."""
+    if kind == "info" or kind == "choose" and picked(text, choices):
+        return False
+    return said_no(text, question)
 
 
 @dataclass
@@ -615,7 +625,10 @@ class Session:
                     "still want it.")
         if said_no(said) and kind == "captcha":
             return "The owner couldn't get past the check. " + REFUSED
-        if said_no(said):
+        if kind == "info":
+            return f"The owner answered: {said}" + (". If that means they don't want this errand at all, call finish with "
+                                                    "outcome 'declined'. Otherwise carry on." if said_no(said) else "")
+        if turned_down(said, kind, question, choices):
             more = "" if _words(said) in (["no"], ["n"], ["nope"], ["nah"], ["cancel"], ["no", "thanks"]) else \
                 f" Their words: {said!r}."
             return (f"The owner said no.{more} Don't do it. Call finish with outcome 'declined' (unless their answer "
@@ -643,14 +656,16 @@ class Session:
                 self.desktop.navigate(here)  # the page as it is now the owner has done it
             return (f"The owner says it's done ({said!r}). The page was opened again: take a screenshot and carry on. If "
                     "their words say it didn't work, call finish with outcome 'needs_owner'.")
-        if kind not in ("approve", "choose"):
-            return f"The owner answered: {said}"
         choice = picked(said, choices) if kind == "choose" else ""
         if not (plain_yes(said) if kind == "approve" else choice):
             # "yes but 8pm", "wait", "make it 9pm", "neither": what they said, never a go-ahead for a final step
             return (f"The owner answered {said!r}. That isn't a plain yes to what you asked, so it doesn't allow "
                     "anything final: act on what they said (a change, a question, a wait), and before any final "
                     "step ask_owner(kind='approve') again, saying exactly what will happen.")
+        if choice and said_no(choice, question):  # "No starter", but also "Don't book it": which one, code can't tell
+            return (f"The owner chose: {choice}. Go by that. As it begins with a no it doesn't allow anything final: before a "
+                    "final step ask_owner(kind='approve') again, saying exactly what will happen. If it means that they "
+                    "don't want this at all, call finish with outcome 'declined'.")
         if news:
             return (f"The owner answered {said!r}, but they sent a message as well (below), so that doesn't allow anything "
                     "final: act on the message, and before any final step ask_owner(kind='approve') again, with the "

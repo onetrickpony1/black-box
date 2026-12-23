@@ -295,7 +295,7 @@ def _clear_up(store, now: datetime) -> None:
         if left.name == "profile":
             shutil.rmtree(left, ignore_errors=True)
         else:
-            chat._settle(store, folder, (read_json(left) or {}).get("n"), "", "closed")
+            chat._settle(store, folder, (read_json(left) or {}).get("n"), "closed")
             left.unlink(missing_ok=True)
 
 

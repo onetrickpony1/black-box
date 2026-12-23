@@ -618,7 +618,8 @@ changes nothing in what is found.
 - *An approval* comes only from `ask_owner` with kind approve or choose and an answer that is a plain yes or names one
   of the choices, and nothing else. "Yes but 8pm", "yes?", "you sure" and "yes 👎" are passed on as what the owner said and
   allow nothing: beside ordinary punctuation and friendly symbols (`HARMLESS` in session.py), only a symbol from the
-  choice's own text may be in it. It lets three final clicks through within 20 minutes, for this errand only.
+  choice's own text may be in it. A no counts as one only to what can be turned down: to a question for a fact it is an answer, and
+  "No starter" can be one of the choices. A choice that begins with a no is passed on, but allows nothing final. It lets three final clicks through within 20 minutes, for this errand only.
 - *An approval ends* as soon as the errand asks the owner anything else, whatever the answer, when it reads a message from
   them, and when it types something or opens a page. A yes that comes together with a message allows nothing. The errand
   is told so each time, and it is saved at once, so a restarted session doesn't bring it back.
