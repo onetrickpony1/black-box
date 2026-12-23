@@ -49,6 +49,35 @@ def test_adding_ticking_off_and_showing(box):
     assert lists.change(box, "shopping", done=["everything"]) == "shopping: nothing left on it"
 
 
+def test_an_emoji_on_its_own_is_an_item(box):
+    lists.change(box, "shopping", add=["milk"])
+    assert lists.change(box, "shopping", add=["🍕", "❤️", "🍕"]) == "shopping: milk; 🍕; ❤️"
+    assert lists.change(box, "shopping", add=["???"]) == "shopping: milk; 🍕; ❤️; ???"
+    assert lists.show(box, "shopping") == "shopping: milk; 🍕; ❤️; ???"
+    assert lists.change(box, "shopping", done=["❤"]) == "shopping: milk; 🍕; ???"  # as another phone writes it
+    assert lists.change(box, "shopping", done=["🍕"], remove=["???"]) == "shopping: milk"
+    with pytest.raises(FilingError, match="isn't on shopping, which has: milk"):
+        lists.change(box, "shopping", done=["🧀"])  # it doesn't tick off the only thing there is
+
+
+def test_an_item_with_a_link_in_it_stays_on_the_list(box):
+    lists.change(box, "to do", add=["ask about [[Sam]]"])
+    assert lists.change(box, "to do", add=["call bank"]) == "to do: ask about [[Sam]]; call bank"
+    assert lists.show(box) == "to do: ask about [[Sam]]; call bank"
+    assert lists.change(box, "to do", done=["ask about Sam"]) == "to do: call bank"
+    assert "- [x] ask about [[Sam]]" in (box.root / "lists/to-do.md").read_text()
+
+
+def test_one_that_had_slipped_below_the_list_is_back_on_it_and_a_line_of_links_is_not(box):
+    path = box.root / "lists" / "to-do.md"
+    path.write_text("# to do\n\n- [ ] call bank\n- [ ]\n\n---\n\n- [ ] ask about [[Sam]]\n[[people/sam]] · [[things/bike]]\n")
+    assert lists.show(box, "to do") == "to do: call bank; ask about [[Sam]]"
+    lists.change(box, "to do", done=["call bank"])
+    assert path.read_text().endswith("- [ ] ask about [[Sam]]\n- [x] call bank\n\n[[people/sam]] · [[things/bike]]\n")
+    assert lists.note(box, "to do", "- book the ferry with [[Zoe]]", links=["people/sam"]) \
+        == "to do: ask about [[Sam]]; book the ferry with [[Zoe]]"
+
+
 def test_a_list_from_before_is_read_and_written_once_for_each_thing(box):
     path = box.root / "lists" / "shopping.md"
     path.write_text(OLD)

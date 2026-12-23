@@ -17,6 +17,7 @@ from .store import FilingError, Store, front_matter, read_front_matter, slug
 ITEM = re.compile(r"^\s*(?P<bullet>[-*+]\s+|\d+[.)]\s+)?(?P<box>\[[ xX]\]\s*)?(?P<text>.*\S)\s*$")
 STRUCK = re.compile(r"^~~(.+?)~~\s*(.*)$")
 AFTER = re.compile(r"\s*\((?:got it|got|done|bought|have it|ticked off|\d{4}-\d{2}-\d{2})\)$", re.I)
+MARKS = re.compile(r"^[!-/:-@\[-`{-~\s]+$")  # "---", "[ ]": layout, not a thing
 DATED = re.compile(r"^##\s+\d{4}-\d{2}-\d{2}\s*$")
 SMALL = {"the", "a", "an", "some", "my", "to", "of", "and", "that", "buy", "get"}
 # one list, whatever they call it today
@@ -31,7 +32,8 @@ class Item:
 
     @property
     def key(self) -> str:
-        return " ".join(re.findall(r"\w+", self.text.casefold()))
+        """What makes two of them the same thing. Of an emoji on its own that is itself, however it is to be drawn."""
+        return " ".join(re.findall(r"\w+", self.text.casefold())) or " ".join(self.text.replace("\ufe0f", "").split())
 
     @property
     def telling(self) -> set[str]:
@@ -80,7 +82,10 @@ def _read(path: Path) -> tuple[dict, str, list[Item], list[str]]:
             continue
         m = ITEM.match(line)
         plain = not m or not (m["bullet"] or m["box"] or m["text"].startswith("~~"))
-        if not m or line.startswith("#") or "[[" in line or (plain and (len(line) > 80 or line.rstrip().endswith("."))):
+        if m and not m["box"] and MARKS.match(m["text"]):
+            continue
+        # the links below a note are a line without a bullet. An item may have one in it
+        if not m or line.startswith("#") or (plain and ("[[" in line or len(line) > 80 or line.rstrip().endswith("."))):
             rest.append(line.rstrip())
             continue
         done, text = (m["box"] or "").strip().casefold() == "[x]", m["text"]
