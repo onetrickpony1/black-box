@@ -41,6 +41,7 @@ FOLDERS = ("inbox", "journal", "receipts", "docs", "senses") + NOTE_KINDS
 LEDGER_FIELDS = ("date", "merchant", "total", "currency", "vat", "category", "warranty_until", "file", "note",
                  "return_by")
 LINK = re.compile(r"\[\[(\w+)/([^\]|#]+)([^\]]*)\]\]")  # [[people/elena]], or [[people/elena|her]]
+REFILED = re.compile(r"Refiled (.+) as (.+)")  # what `refile` calls its commit
 EMOJI_STYLE = re.compile("[\ufe00-\ufe0f]")  # says how to draw the character before it: no part of a word
 NAME_BYTES = 200  # the longest name of a kept file
 SAME_WORDS = timedelta(minutes=10)  # the same message kept again this soon is the same message
@@ -453,6 +454,7 @@ class Store:
         else:
             target = self._free(folder / f"{stem}{source.suffix}")
             moved = [(source, target)]
+        self._relink(moved)
         for a, b in moved:
             a.rename(b)
         if target.suffix == ".md":
@@ -466,6 +468,38 @@ class Store:
             target.write_text(text, encoding="utf-8")
         self.commit(f"Refiled {self.rel(source)} as {self.rel(target)}")
         return Filed(self.rel(target), f"Moved to {self.rel(target)}")
+
+    def _relink(self, moved: list[tuple[Path, Path]]) -> None:
+        """Links to files about to move say where they will be, in facts.md and in every note: `forget` goes by them."""
+        places = [(old, b) for a, b in moved for old in (a, *self._once_at(a))]
+
+        def link(m: re.Match) -> str:
+            for old, new in places:
+                if old.suffix == ".md" and self._is_at(m[1], m[2], old):
+                    return f"[[{self.rel(new).removesuffix('.md')}{m[3]}]]"
+                if old.suffix != ".md" and f"{m[1]}/{m[2]}" == self.rel(old):
+                    return f"[[{self.rel(new)}{m[3]}]]"
+            return m[0]
+
+        notes = [p for top in (*NOTE_KINDS, "docs", "receipts") for p in sorted((self.root / top).rglob("*.md"))]
+        for path in (self.root / "facts.md", *notes):
+            try:
+                text = path.read_bytes().decode("utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            if (new := LINK.sub(link, text)) != text:
+                path.write_bytes(new.encode("utf-8"))
+
+    def _once_at(self, note: Path) -> list[Path]:
+        """Where a note was before it moved here, unless something else is there now. Links written before `refile`
+        changed them still say so."""
+        at, out = self.rel(note), []
+        for subject in self._git("log", "--format=%s", "--grep=^Refiled ", check=False).stdout.split("\n"):
+            if (m := REFILED.fullmatch(subject)) and m[2] == at:
+                at = m[1]
+                if not (self.root / at).exists():
+                    out.append(self.root / at)
+        return out
 
     @_atomic
     def recategorise(self, path: str, category: str) -> Filed:
@@ -502,8 +536,9 @@ class Store:
             self._write_ledger(kept)
         facts = self.root / "facts.md"
         if facts.exists():  # remember(about=...) puts a fact in both
-            old = facts.read_text(encoding="utf-8")
-            left = "".join(line for line in old.splitlines(keepends=True) if not self._links_to(line, note))
+            old, places = facts.read_text(encoding="utf-8"), [note, *self._once_at(note)]
+            left = "".join(line for line in old.splitlines(keepends=True)
+                           if not any(self._links_to(line, place) for place in places))
             if left != old:
                 facts.write_text(left, encoding="utf-8")
         for p in gone:
@@ -537,7 +572,8 @@ class Store:
                     if kind in NOTE_KINDS and fact and other.is_file():
                         _drop_lines(other, lambda text, fact=fact: text == fact)
         elif facts.is_file():
-            _drop_lines(facts, lambda line: want in line and self._links_to(line, note))
+            places = [note, *self._once_at(note)]
+            _drop_lines(facts, lambda line: want in line and any(self._links_to(line, place) for place in places))
         self.commit(f"Forgot a line in {self.rel(note)}")
         return Filed(self.rel(note), f"Deleted {plural(len(gone), 'line')}")
 

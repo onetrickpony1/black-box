@@ -397,6 +397,44 @@ def test_refiling_a_note_keeps_its_link_and_refiling_in_place_does_nothing(box, 
     assert box.refile(moved.path, "things").summary.startswith("Already in")
 
 
+def test_links_follow_a_note_that_moves_and_its_fact_goes_with_it(box):
+    box.remember("Likes jazz", about="people/sam")
+    box.remember("Plays chess", about="people/samira")
+    box.file_note("notes", "Concert", "Sunday", links=["people/sam", "people/samira"])
+    concert = box.root / "notes/concert.md"
+    concert.write_text(concert.read_text() + "With [[people/sam|him]] and [[people/Sam]].\r\n", newline="")
+    before = len(log(box))
+    box.refile("people/sam.md", "projects", "Sam's band")
+    assert len(log(box)) == before + 1 and box._git("status", "--porcelain").stdout == ""
+    facts = (box.root / "facts.md").read_text()
+    assert "Likes jazz ([[projects/sam-s-band]])" in facts and "Plays chess ([[people/samira]])" in facts
+    assert "[[projects/sam-s-band]] · [[people/samira]]" in concert.read_text()
+    assert b"With [[projects/sam-s-band|him]] and [[projects/sam-s-band]].\r\n" in concert.read_bytes()
+    box.forget("projects/sam-s-band.md")
+    assert "jazz" not in (box.root / "facts.md").read_text() and "chess" in (box.root / "facts.md").read_text()
+
+
+def test_links_to_a_document_that_moves_follow_it(box, photo):
+    note = box.file_doc(str(photo), "other", "Boiler plan").path
+    box.file_note("things", "Boiler", "Made in Turin", links=[note, note.replace(".md", ".jpg")])
+    new = box.refile(note, "contracts").path
+    assert f"[[{new[:-3]}]] · [[{new[:-3]}.jpg]]" in (box.root / "things/boiler.md").read_text()
+
+
+def test_a_fact_of_a_note_moved_before_links_followed_goes_too(box):
+    box.remember("Likes jazz", about="people/sam")
+    (box.root / "people/sam.md").rename(box.root / "projects/sam.md")
+    box.commit("Refiled people/sam.md as projects/sam.md")
+    box.forget("projects/sam.md")
+    assert "jazz" not in (box.root / "facts.md").read_text()
+    box.remember("Likes jazz", about="people/kim")
+    (box.root / "people/kim.md").rename(box.root / "projects/kim.md")
+    box.commit("Refiled people/kim.md as projects/kim.md")
+    box.remember("Another Kim, a dentist", about="people/kim")  # the old place is somebody else's now
+    box.forget("projects/kim.md")
+    assert "a dentist" in (box.root / "facts.md").read_text()
+
+
 def test_a_rule_is_dropped_by_its_words(box):
     box.add_rule("Bolt receipts are work")
     box.add_rule("Wolt receipts are eating-out")

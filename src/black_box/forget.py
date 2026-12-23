@@ -32,7 +32,7 @@ from pathlib import Path
 
 from . import ahead, calendar, checks, forgotten, loose_ends, money, outbox, plans, said, texts
 from .config import Config, config_dir
-from .store import GIT_ID, NOTE_KINDS, FilingError, Store, _readable, plural
+from .store import GIT_ID, NOTE_KINDS, REFILED, FilingError, Store, _readable, plural
 
 ASKED_AT = "WRONG_NUMBER_ASKED_AT"  # when `!forget` was sent (seconds), from wrong-number
 CHAT_FILES = "WRONG_NUMBER_FILES"  # the folder with the files sent in that chat
@@ -50,7 +50,6 @@ UNITS = {"s": 1, "sec": 1, "secs": 1, "second": 1, "seconds": 1, "m": 60, "min":
 FILLER = {"the", "last", "past", "and", "of", "everything", "from", "in"}
 HOW = "Say how long, such as `!forget 10 minutes`, `!forget 2 hours` or `!forget today`."
 JOURNAL = re.compile(r"journal/\d{4}/\d{2}/(\d{4}-\d{2}-\d{2})\.md")
-REFILED = re.compile(r"Refiled (.+) as (.+)")
 
 
 def period(words: list[str], now: datetime) -> timedelta:
