@@ -234,7 +234,7 @@ def _sense_text(rel: str, text: str) -> tuple[dict[str, object], str]:
 
     _, sense, name = rel.split("/")
     lines = []
-    for raw in text.splitlines():
+    for raw in text.split("\n"):  # splitlines() would also break at a U+2028 in a page's title
         try:
             e = json.loads(raw)
         except ValueError:
@@ -253,7 +253,7 @@ def _mail_text(rel: str, text: str) -> tuple[dict[str, object], str]:
     _, year, month, name = rel.split("/")
     day = f"{year}-{month}-{name.removesuffix('.jsonl')}"
     lines = []
-    for raw in text.splitlines():
+    for raw in text.split("\n"):
         try:
             r = json.loads(raw)
         except ValueError:

@@ -308,6 +308,33 @@ def test_mail_and_day_records_lose_only_that_time(store, ago):
     assert session["later"] == ["second"] and session["prompts"] == 2 and len(session["times"]) == 2
 
 
+def test_a_line_separator_in_a_title_breaks_no_record(store, ago):
+    def row(minutes, text):
+        at = (NOW - timedelta(minutes=minutes)).isoformat(timespec="seconds")
+        return json.dumps({"time": at, "text": text}, ensure_ascii=False) + "\n"
+    browser = store.root / f"senses/browser/{NOW.date()}.jsonl"
+    browser.parent.mkdir(parents=True, exist_ok=True)
+    with ago(200):
+        browser.write_text(row(300, "Garden sheds\u2028and how to build them") + '{"time": "cut off by a power c\n')
+        store.commit("records")
+    kept = browser.read_text()
+    with ago(5):
+        browser.write_text(kept + row(100, "Roofs\u2028and felt") + row(5, f"The {SECRET}\u2028plan") + f"{{{SECRET}\n")
+        store.commit("records")
+    go(store)
+    assert browser.read_text() == kept + row(100, "Roofs\u2028and felt") and SECRET.encode() not in everything(store.root)
+
+
+def test_a_line_separator_in_a_message_doesnt_keep_it(store, tmp_path):
+    folder = tmp_path / "home/.claude/projects" / re.sub(r"[^A-Za-z0-9]", "-", str(store.root))
+    folder.mkdir(parents=True)
+    old, new = rows((30, "p"), (29, "a")), rows((5, "p"))
+    old[0]["message"]["content"], new[0]["message"]["content"] = "one\u2028two", f"the {SECRET}\u2028plan"
+    (folder / "one.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in old + new))
+    go(store)
+    assert [json.loads(x) for x in (folder / "one.jsonl").read_text().split("\n") if x] == old
+
+
 def test_it_is_not_collected_again(store, monkeypatch):
     go(store)
     def events(day, home):

@@ -262,6 +262,12 @@ def _since(stamp, start: datetime) -> bool:
     return at >= (start.replace(second=0, microsecond=0) if len(str(stamp)) <= 16 else start.replace(microsecond=0))
 
 
+def _lines(text: str) -> list[str]:
+    """The lines of a file with one JSON object to a line, each with its end. splitlines() would also break them at the
+    line separator (U+2028) that a page's title or a message can hold, and neither half is JSON."""
+    return re.findall(r"[^\n]*\n|[^\n]+", text)
+
+
 # the chat's own conversation
 
 def _is_prompt(row: dict) -> bool:
@@ -292,7 +298,7 @@ def _conversation(claude: Path, root: Path, start: datetime) -> bool:
     folder = claude / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(root))
     cut_any = False
     for path in sorted(folder.glob("*.jsonl")) if folder.is_dir() else []:
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+        lines = _lines(path.read_text(encoding="utf-8", errors="replace"))
         rows = []
         for line in lines:
             try:
@@ -426,7 +432,7 @@ def _take_out(store: Store, report: Report, base: str, at: list[str]) -> list[da
         elif path == plans.FILE and was is not None:
             _write(store, path, plans.forget(was.decode("utf-8"), file.read_text(encoding="utf-8")).encode("utf-8"))
         elif path.startswith(("mail/", "senses/")) and path.endswith(".jsonl"):
-            _rows(store, path, report)
+            _rows(store, path, was, report)
         elif path == loose_ends.FILE:
             _write(store, path, loose_ends.without(file.read_text(encoding="utf-8"), (was or b"").decode("utf-8"),
                                                    lambda t: _since(t, report.start)).encode("utf-8"))
@@ -492,12 +498,17 @@ def _items(store: Store, path: str, was: bytes | None, report: Report) -> None:
     _write(store, path, (json.dumps(kept, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
 
 
-def _rows(store: Store, path: str, report: Report) -> None:
+def _rows(store: Store, path: str, was: bytes | None, report: Report) -> None:
     kept, gone, claude = [], 0, path.startswith("senses/claude/")
-    for line in (store.root / path).read_text(encoding="utf-8").splitlines(keepends=True):
+    old = {line.rstrip("\n") for line in _lines((was or b"").decode("utf-8", "surrogateescape"))}
+    for line in _lines((store.root / path).read_bytes().decode("utf-8", "surrogateescape")):
         try:
             row = json.loads(line)
         except ValueError:
+            row = None
+        if not isinstance(row, dict):  # damaged: it doesn't say when it was, so it stays if it was there before
+            if line.rstrip("\n") in old:
+                kept.append(line)
             continue
         if _since(row.get("time"), report.start) or (claude and not _trim_session(row, report.start)):
             gone += 1
@@ -506,7 +517,7 @@ def _rows(store: Store, path: str, report: Report) -> None:
     if path.startswith("mail/"):
         report.emails += gone
     if kept:
-        _write(store, path, "".join(kept).encode("utf-8"))
+        _write(store, path, "".join(kept).encode("utf-8", "surrogateescape"))
     else:
         (store.root / path).unlink()
         _tidy(store, (store.root / path).parent)
@@ -574,7 +585,7 @@ def _posted(start: datetime) -> None:
     for name in (posted.FILE, calendar.SKIPPED):
         path = config_dir() / name
         try:
-            lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+            lines = _lines(path.read_text(encoding="utf-8"))
         except OSError:
             continue
         kept = []
@@ -594,7 +605,7 @@ def _presence(start: datetime, until: datetime) -> None:
 
     path = log_path()
     try:
-        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+        lines = _lines(path.read_text(encoding="utf-8"))
     except OSError:
         return
     kept = []

@@ -394,6 +394,17 @@ def test_the_raw_daily_records_are_searchable(box):
     assert "20:14" in hit["snippet"]
 
 
+def test_a_record_with_a_line_separator_in_it_is_searchable(box):
+    for path, record in (("senses/browser/2026-12-08.jsonl", {"text": "Garden sheds\u2028and how to build them"}),
+                         ("mail/2026/12/08.jsonl", {"id": "m1", "subject": "Greenhouse\u2028offer"})):
+        (box.root / path).parent.mkdir(parents=True, exist_ok=True)
+        line = json.dumps({"time": "2026-12-08T20:14:00", **record}, ensure_ascii=False)
+        (box.root / path).write_text(line + "\n", encoding="utf-8")
+    index = Index(box.root)
+    index.update()
+    assert index.search("sheds") and index.search("greenhouse")
+
+
 def test_a_receipt_called_by_its_picture_is_its_note_and_a_stray_file_or_the_ledger_is_not(box, photo):
     filed = box.file_receipt(str(photo), "Lidl", "2026-12-12", 3)
     picture = filed.path.replace(".md", ".jpg")
