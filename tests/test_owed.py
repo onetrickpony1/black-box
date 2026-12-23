@@ -9,6 +9,7 @@ from test_people import event
 from tests_mail import mail
 
 from black_box import brief, jobs, mentions, money, owed, people
+from black_box import mail as post
 from black_box.mcp_server import build
 from black_box.schedule import Schedule
 from black_box.store import FilingError, Store
@@ -275,6 +276,14 @@ def test_anything_less_leaves_it_open_without_a_word(store, subject, more):
     pays(store, subject, **more)
     assert owed.check(store, NOW + timedelta(hours=4)) == []
     assert owed.standing(store, "Nina", NOW).startswith("Nina owes you EUR 19.50")
+
+
+def test_a_payment_company_named_by_someone_else_settles_nothing(store):
+    nina(store)
+    for sender in ("service@paypal.com <x@evil.example>", "service@paypal.com, <x@evil.example>"):
+        name, address = post._sender(headers := post._parse(f"From: {sender}\r\n\r\n".encode()))
+        pays(store, "Nina sent you €19.50", address, **({"forged": True} if post._forged(headers) else {}))
+    assert owed.check(store, NOW + timedelta(hours=4)) == []
 
 
 def test_an_email_can_pay_one_item_or_what_the_owner_owes(store):

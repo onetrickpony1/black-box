@@ -232,6 +232,10 @@ def test_an_answer_that_would_go_elsewhere_says_so(world):
     assert "Email to sam@example.net\n" in world.chat[-1] and f"isn't the address that email came from ({JANE})" in world.chat[-1]
     world.ask(mail_id=world.came(f'"bank@example.com" <{JANE}>', "Three"))
     assert f"Email to {JANE}\n" in world.chat[-1]  # a name that passes for another address isn't shown
+    world.ask(mail_id=world.came(f"bank@example.com <{JANE}>", "Four"))
+    assert f"Email to {JANE}\n" in world.chat[-1]  # without quotes neither, and it isn't written to
+    world.ask(mail_id=world.came(subject="Five", headers=[f"Reply-To: {JANE} <other@example.net>"]))
+    assert "other@example.net\n" in world.chat[-1] and "answers go to the address above" in world.chat[-1]
 
 
 def test_the_others_on_it_and_a_forwarded_one_are_said(world):

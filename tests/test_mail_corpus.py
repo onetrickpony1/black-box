@@ -5,7 +5,7 @@ import json
 from datetime import timedelta
 
 import pytest
-from black_box import mail
+from black_box import mail, mailreceipts
 from test_mail import NOW, OTHER, OWNER, World, message
 
 
@@ -134,6 +134,41 @@ def test_a_sender_name_with_an_unquoted_comma_is_still_known(two):
     filed = two.poll(now=NOW)
     assert filed[0]["from"] == "maria.borg@uni.example.com" and filed[0]["from_name"] == "Borg, Maria"
     assert "📧 Maria Borg: " in two.sent[0]
+
+
+@pytest.mark.parametrize("sender, name, address, sure", [
+    # honest, also with an address as the name: the one in the brackets is the sender
+    ("Jane Doe <jane@example.com>", "Jane Doe", "jane@example.com", True),
+    ("<jane@example.com>", "", "jane@example.com", True), ("jane@example.com", "", "jane@example.com", True),
+    ("jane@example.com (Jane Doe)", "", "jane@example.com", True),
+    ("jane@old.example <jane@example.com>", "jane@old.example", "jane@example.com", True),
+    ('"Doe, Jane (Sales) \\"JD\\"" <jane@example.com>', 'Doe, Jane (Sales) "JD"', "jane@example.com", True),
+    ("=?utf-8?q?Jos=C3=A9_=3Cj=40old=2Eexample=3E?= <jose@example.com>", "José <j@old.example>", "jose@example.com", True),
+    ("@home, Example Ltd <info@example.com>", "@home, Example Ltd", "info@example.com", True),
+    # a payment company's address anywhere but in the brackets
+    ("service@paypal.com <x@evil.example>", "service@paypal.com", "x@evil.example", True),
+    ('"PayPal <service@paypal.com>" <x@evil.example>', "PayPal <service@paypal.com>", "x@evil.example", True),
+    ("x@evil.example (service@paypal.com)", "", "x@evil.example", True),
+    # more than one sender, or none: nobody can say which of them Gmail checked
+    ("PayPal <service@paypal.com> <x@evil.example>", "PayPal <service@paypal.com>", "x@evil.example", False),
+    ("<x@evil.example> <service@paypal.com>", "<x@evil.example>", "service@paypal.com", False),
+    ("x@evil.example, service@paypal.com", "", "service@paypal.com", False),
+    ("x@evil.example\r\nFrom: service@paypal.com", "", "service@paypal.com", False),
+    ('<service@paypal.com> "<x@evil.example>"', "", "service@paypal.com", False),
+    ("service@paypal.com x@evil.example", "", "x@evil.example", False),
+    ("service@paypal.com, Inc", "", "service@paypal.com", False), ("service@paypal.com@evil.example", "", "service@paypal.com", False),
+    ("=?utf-8?q?service=40paypal=2Ecom?=", "", "", False), ("PayPal", "", "", False)])
+def test_who_sent_it_is_the_address_in_the_brackets(two, sender, name, address, sure):
+    two.boxes[OWNER].add(message(sender, "Nina sent you EUR 19.50"))
+    [r] = two.poll(now=NOW)
+    assert (r["from_name"], r["from"], not r.get("forged")) == (name, address, sure)
+    e = mailreceipts.read(two.boxes[OWNER].messages[-1]["raw"], OWNER, NOW)
+    assert (e.address, not e.forged) == (address, sure)
+
+
+def test_a_very_long_sender_is_read_quickly_and_not_trusted():
+    for text in ("(" * 200_000, '"\\' * 100_000, "a@" * 100_000, "x" * 200_000 + " <service@paypal.com>"):
+        assert mail._forged(mail._parse(f"From: {text}\r\n\r\n".encode()))
 
 
 @pytest.mark.parametrize("text", ["G-482913 is your Google verification code",

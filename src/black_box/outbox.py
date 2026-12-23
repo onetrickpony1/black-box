@@ -162,7 +162,7 @@ def _account(which: str, accounts: list[mail.Account]) -> mail.Account:
 
 
 def _people(headers, name: str) -> list[tuple[str, str]]:
-    return [(n, a) for n, a in email.utils.getaddresses([mail._header(headers, name)]) if "@" in a]
+    return mail.addresses(headers, name)[0]
 
 
 def _answering(root: Path, mail_id: str, to: str, connect) -> tuple[mail.Account, dict, list[str]]:

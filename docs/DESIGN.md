@@ -287,6 +287,10 @@ login before saving it.
   account, time, the original subject (only secrets and one-time codes taken out), Gmail's labels and category,
   and the summary. Never a body (receipts are the exception, below). Search indexes it by words, `day` lists it, and the `mail` sense gives the
   journal a short part: who wrote about what, newsletters only counted.
+- **Who sent it** is the address in the angle brackets of the `From` header, the one Gmail checks, whatever the name says
+  (`mail.addresses`, also for `To` and `Reply-To`). A record is `forged` when Gmail's DMARC check failed, or when the header has
+  no address, several, or can be read in two ways. Such mail is still told, but files no receipt, bill or ticket, settles no
+  debt and answers nothing you wait for.
 - **Telling you.** Important mail goes to the chat at once, any hour: `📧 Jane Doe asks you to confirm a time
   (by Tue 22 Dec, to uni). Remind you on Sun 20 Dec 09:00? (yes / no)`. Who and what come first, as a locked phone shows no
   more; the account is named only when there are several. Several emails from one sender in one check are
@@ -378,7 +382,7 @@ records it hasn't looked at, and `black-box mail receipts --since DAY` goes back
   and goes to one Claude run per 6 emails, with no tools, the rules in `rules.md` and the shops' names used before.
   Bills that don't say they were paid or will be collected aren't receipts. An email can hold several orders.
 - **Checked in code.** The amount has to be printed in the email or a PDF, the date has to fit the email's, and a
-  sender whose address fails Gmail's own DMARC check is refused. An amount that isn't clear isn't filed: state `check`.
+  sender whose address is `forged` (see Mail) is refused. An amount that isn't clear isn't filed: state `check`.
 - **Once each** (`same_purchase`). The same order or invoice number is one purchase; so is the same amount at the same
   shop within 5 days unless both have numbers that differ, and the same amount from a payment company within 2 days. The
   same order with a larger amount is a `check`. An invoice's PDF that comes after its order is put beside it. Photos

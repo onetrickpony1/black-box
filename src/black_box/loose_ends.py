@@ -440,7 +440,7 @@ def _answer_fits(wait: dict, r: dict) -> str:
         return ""
     site = domain(address.rpartition("@")[2])
     written = {domain(h) for h in (wait["email"].rpartition("@")[2], wait["site"]) if h}
-    if address == wait["email"]:
+    if address and address == wait["email"]:
         how = "sure"
     elif site in written and not shared(site) and not mail._automatic({**r, "bulk": False, "category": ""}):
         how = "sure"

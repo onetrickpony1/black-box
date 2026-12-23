@@ -182,7 +182,6 @@ def read(raw: bytes, account: str, received: datetime, key: str = "") -> Email:
     found = mail.MESSAGE_ID.search(mail._header(msg, "Message-ID"))
     secret = mail.SECRET_SUBJECT.search(subject)
     text = mail._readable(raw)
-    checked = mail._header(msg, "Authentication-Results")  # Gmail's own, the topmost
     return Email(key=key or mail._msgid(msg) or hashlib.sha256(raw).hexdigest()[:12], account=account,
                  received=received, sender=mail.clean_line(redact(name or address), mail.NAME_CHARS),
                  address=mail.clean_line(redact(address), 120),
@@ -190,7 +189,7 @@ def read(raw: bytes, account: str, received: datetime, key: str = "") -> Email:
                  text=mail.safe_text(text, COPY_CHARS) if secret else mail._open_text(text, COPY_CHARS),
                  pdfs=_pdfs(msg) if len(raw) < MAIL_BYTES else [],  # cut off: a PDF in it would be broken
                  message_id=found.group() if found else "",
-                 forged=bool(re.search(r"(?i)\bdmarc=fail\b", checked)))
+                 forged=mail._forged(msg))
 
 
 def _pdfs(msg: email.message.Message) -> list[Pdf]:

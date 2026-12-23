@@ -192,6 +192,12 @@ def test_what_is_no_answer_leaves_it_open(store, got):
     assert open_ones(store) == ["Sam Borg"]
 
 
+def test_an_email_with_no_address_answers_nothing(store):
+    enquiry(store, email="")
+    answer(store, address="", sender="Eve")
+    assert tick(store, NOW + DAY) == [] and open_ones(store) == ["Sam Borg"]
+
+
 def test_a_shared_mail_domain_proves_nothing_but_the_name_is_asked_about(store):
     enquiry(store, email="sam@gmail.com")
     answer(store, address="other@gmail.com", sender="Someone Else")

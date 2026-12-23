@@ -882,16 +882,86 @@ def _header(msg: email.message.Message, name: str) -> str:
         return ""
 
 
+# In a header with addresses, what a comma or a bracket means nothing in: a quoted name, an encoded one, a comment
+QUOTED = re.compile(r'"(?:[^"\\]|\\.){0,1000}"|=\?[^?\s]+\?[bq]\?[^?]*\?=', re.IGNORECASE)
+COMMENT = re.compile(r"\([^()]*\)")
+ANGLES = re.compile(r"<([^<>]*)(?:>|$)")
+BARE = re.compile(r"(?<![^\s<>()\[\],;:\"@])[^\s<>()\[\],;:\"@]+@[^\s<>()\[\],;:\"@]+")
+HEADER_CHARS = 20_000  # of one header: a longer one isn't honest
+MAILBOX_ADDRESS = re.compile(r'(?:"[^"@<>]*"|[^\s<>()\[\],;:"@]+)@[^\s<>()\[\],;:"@]+')
+
+
+def addresses(headers: email.message.Message, header: str) -> tuple[list[tuple[str, str]], bool]:
+    """The (name, address) pairs in a From, To, Cc or Reply-To header, and whether it can be read in one way only.
+
+    Read from the header as it was sent: the standard parser takes a name that is itself an address for the address, and
+    drops the real one in the angle brackets, which is the one Gmail checks. So the brackets always win, and a name with a
+    comma and no quotes ("Borg, Maria <m@...>") is one name."""
+    out: list[tuple[str, str]] = []
+    clear = True
+    for value in (str(v) for k, v in headers.raw_items() if k.casefold() == header.casefold()):
+        clear = clear and len(value) <= HEADER_CHARS
+        value = " ".join(CONTROL.sub(" ", value[:HEADER_CHARS]).split())
+        plain = QUOTED.sub(lambda m: "\0" * len(m.group()), value)
+        name, start = "", 0
+        for end in [*(m.start() for m in re.finditer("[,;]", plain)), len(plain)]:
+            part, shape = value[start:end], plain[start:end]
+            start = end + 1
+            angles = [m for m in ANGLES.finditer(shape) if "@" in part[m.start():m.end()]]
+            if angles:
+                last = angles[-1]
+                found = part[last.start(1):last.end(1)].strip()
+                found = found.rpartition(":")[2] if found.startswith("@") else found  # <@old.route:jane@...>
+                before, after = part[:last.start()], shape[last.end():]
+                clear = clear and len(angles) == 1 and not _uncommented(after)
+            else:
+                shape = _uncommented(shape)
+                bare = BARE.findall(shape)
+                if not bare:
+                    name += part + ("," if part.strip() else "")
+                    continue
+                found = bare[-1] if "\0" not in bare[-1] else part.strip()
+                before = ""
+                clear = clear and not name.strip() and shape.strip() == bare[-1]
+            if MAILBOX_ADDRESS.fullmatch(found):
+                out.append((_plain_name(name + before), found))
+            else:
+                clear = False
+            name = ""
+        clear = clear and not name.strip()
+    return out, clear
+
+
+def _uncommented(text: str) -> str:
+    for _ in range(5):  # one inside another
+        text = COMMENT.sub(" ", text)
+    return text.strip()
+
+
+def _plain_name(text: str) -> str:
+    """A name out of its quotes and its encoding."""
+    text = QUOTED.sub(lambda m: re.sub(r"\\(.)", r"\1", m.group()[1:-1]) if m.group()[0] == '"' else m.group(), text)
+    try:
+        text = str(email.policy.default.header_factory("Subject", text.strip()))
+    except Exception:  # noqa: BLE001 - an encoding that can't be read stays as it is
+        log.debug("a sender's name couldn't be decoded")
+    return " ".join(text.split())
+
+
 def _sender(headers: email.message.Message) -> tuple[str, str]:
-    """(name, address) from the From header, also when the name has a comma and no quotes ("Borg, Maria <m@...>"),
-    which the standard parser reads as two addresses, neither of them whole."""
-    raw = _header(headers, "From")
-    name, address = email.utils.parseaddr(raw)
-    if "@" not in address:
-        m = re.fullmatch(r"\s*(.*?)\s*<([^<>@\s]+@[^<>@\s]+)>\s*", raw)
-        if m:
-            name, address = m.group(1).strip('"').strip(), m.group(2)
-    return name, address
+    """(name, address) from the From header, ("", "") when there is no address in it. Every part of black-box reads the
+    sender here, and asks `_forged` before it trusts the address."""
+    found = addresses(headers, "From")[0]
+    return found[-1] if found else ("", "")
+
+
+def _forged(headers: email.message.Message) -> bool:
+    """Whether the sender's address proves nothing: Gmail's own DMARC check failed, or the From header has no address,
+    several, or can be read in more than one way, so that Gmail may have checked another one than is read here."""
+    found, clear = addresses(headers, "From")
+    if not clear or len(found) != 1 or sum(k.casefold() == "from" for k in headers.keys()) != 1:
+        return True
+    return bool(re.search(r"(?i)\bdmarc=fail\b", _header(headers, "Authentication-Results")))  # the topmost is Gmail's
 
 
 def _sent(headers: email.message.Message) -> datetime | None:
@@ -1343,7 +1413,7 @@ def build_records(found: list[Found], now: datetime, model: str, rules: list[str
             record["purchase"] = True
         if _header(f.headers, "Auto-Submitted").strip().casefold() not in ("", "no"):
             record["auto"] = True  # "we got your message", out of office: nobody's answer (loose_ends.py)
-        if re.search(r"(?i)\bdmarc=fail\b", _header(f.headers, "Authentication-Results")):  # Gmail's own, the topmost
+        if _forged(f.headers):
             record["forged"] = True
         if record["bulk"] and is_transactional(f):
             record["transactional"] = True
