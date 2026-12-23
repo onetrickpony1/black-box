@@ -401,7 +401,7 @@ def run(folder: Path, desktop=None, claude=None, channel=None, model: str = "") 
     started = time.time()
     _status(folder, state="running", pid=os.getpid(), since=datetime.now().isoformat(timespec="seconds"))
     channel = channel or channel_for(folder, run_)
-    model = model or run_.get("model") or str(load_config().extra.get("errand_model") or "sonnet")
+    model = model or run_.get("model") or load_config().errand_model or "sonnet"
     working = float(run_.get("minutes") or MINUTES) * 60
     # the tools enforce the working time; the whole errand, waits for the owner included, may last this long
     run_["deadline"] = started + working

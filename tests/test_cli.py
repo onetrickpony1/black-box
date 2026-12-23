@@ -82,6 +82,31 @@ def test_a_setting_of_the_wrong_kind_keeps_its_default_and_one_text_does_for_a_l
     assert cfg.wrong == ["backup_dir should be text in quotes", "mail_receipts should be true or false"]
 
 
+def test_every_setting_in_the_docs_is_checked_so_doctor_can_name_a_wrong_one(tmp_path):
+    import re
+    from dataclasses import fields
+    from pathlib import Path
+
+    table = (Path(__file__).parents[1] / "docs" / "CONFIGURATION.md").read_text(encoding="utf-8")
+    named = {name for row in re.findall(r"(?m)^\| (`.*?) \|", table) for name in re.findall(r"`(\w+)`", row)}
+    assert "profile_model" in named and named <= {f.name for f in fields(Config)}
+
+
+def test_a_model_of_the_wrong_kind_is_named_and_the_usual_one_used(box, tmp_path, monkeypatch):
+    from black_box import profile
+
+    asked = []
+    monkeypatch.setattr(profile, "ask_claude", lambda prompt, model, timeout=0: asked.append(model) or "# About you\n")
+    settings(tmp_path, 'diary_model = "haiku"\nprofile_model = 5\nerrand_model = 5\n')
+    assert cli.main(["--data", str(box.root), "profile"]) == 0
+    text, fine = doctor.report(box.root)
+    assert not fine and "profile_model should be text in quotes" in text and "errand_model should be text in quotes" in text
+    assert load_config().errand_model == "sonnet"
+    settings(tmp_path, 'diary_model = "haiku"\nprofile_model = "opus"\nerrand_model = "opus"\n')
+    assert cli.main(["--data", str(box.root), "profile"]) == 0
+    assert asked == ["haiku", "opus"] and load_config().errand_model == "opus" and load_config().wrong == []
+
+
 def test_doctor_keeps_what_is_wrong_apart_from_what_you_may_not_want(box):
     found = doctor.check(box.root, Config())
     state = {line.split(":")[0]: ok for ok, line in found}

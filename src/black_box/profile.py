@@ -55,7 +55,7 @@ def write_profile(store: Store, cfg: Config, home: Path | None = None) -> str:
     with usage.job("profile"):
         text = ask_claude(PROMPT.format(
             existing=f"The current me.md:\n\n{existing}\n\n" if existing else "",
-            material=material[:LIMIT]), cfg.extra.get("profile_model", cfg.diary_model), timeout=PROFILE_TIMEOUT)
+            material=material[:LIMIT]), cfg.profile_model or cfg.diary_model, timeout=PROFILE_TIMEOUT)
     if not text.strip():
         return "The profile couldn't be written (Claude didn't answer). me.md is unchanged."
     text = re.sub(r"^## Corrections\s*$.*", "", text.strip(), flags=re.MULTILINE | re.DOTALL).rstrip()

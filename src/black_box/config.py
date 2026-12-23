@@ -30,7 +30,9 @@ def config_dir() -> Path:
 class Config:
     data_dir: str = "~/BlackBox"
     drive_dir: str = "~/iCloud"  # read in full by `black-box drive`, in short sessions
-    diary_model: str = "sonnet"  # the model that writes journal pages and the profile
+    diary_model: str = "sonnet"  # the model that writes journal pages
+    profile_model: str = ""  # the model that writes me.md (diary_model while empty)
+    errand_model: str = "sonnet"  # the model that does errands
     calendar_ics: list[str] = field(default_factory=list)  # private iCal addresses (secret: kept here only)
     calendar_connector: bool = True  # with no calendar_ics: ask your Claude account's Google Calendar connector
     calendar_model: str = "haiku"  # the small model that asks it
