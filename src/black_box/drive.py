@@ -29,6 +29,7 @@ from html import unescape
 from pathlib import Path
 
 from . import embed
+from .config import config_dir
 from .index import open_cache, ways
 from .redact import redact
 
@@ -434,6 +435,15 @@ def away(folder: Path, wait: float = 10) -> str:
     or "silent" (it gives an error, or no answer within `wait` seconds). "" when it is there."""
     said = _ask(LOOK, folder, wait)
     return "" if said == "there" else said or "silent"
+
+
+def without(folder: Path, why: str) -> str:
+    """What `away` found, in words, with what to do about it."""
+    folder = Path(folder).expanduser()
+    return ({"missing": f"The drive's folder {folder} isn't there",
+             "empty": f"The drive's folder {folder} is empty, as it is when the drive isn't mounted"}
+            .get(why, f"The drive at {folder} doesn't answer")
+            + f": mount the drive there, or change drive_dir in {config_dir() / 'config.toml'}")
 
 
 def _ask(code: str, folder: Path, wait: float) -> str:

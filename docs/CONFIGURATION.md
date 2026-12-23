@@ -6,7 +6,7 @@ wrong kind is left out, and `black-box doctor` names it.
 | Setting | Default | What it does |
 |---|---|---|
 | `data_dir` | `~/BlackBox` | the data folder |
-| `drive_dir` | `~/iCloud` | the drive `black-box drive` reads. An rclone mount is listed through rclone |
+| `drive_dir` | `~/iCloud` | the drive `black-box drive` reads. An rclone mount is listed through rclone. While it isn't mounted nothing is read or forgotten, and `black-box doctor` says so |
 | `photos_dir` | | phone photos synced here (for example by `icloudpd`, in YEAR/MONTH/DAY folders), so the journal knows when and where you took them |
 | `plex_url`, `plex_token` | | your Plex server (`http://plex.local:32400`) and its token, for what you watched |
 | **Calendar** | | |

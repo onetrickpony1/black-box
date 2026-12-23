@@ -222,18 +222,27 @@ def _errands(cfg: Config) -> tuple[bool | None, str]:
 
 
 def _drive(root: Path, cfg: Config) -> tuple[bool | None, str]:
-    if not (root / ".drive.db").exists():
-        return None, "The drive hasn't been read yet: run black-box drive"
     import sqlite3
 
-    from .drive import Drive
+    from .drive import Drive, away, without
 
-    try:
-        drive = Drive(root, Path(cfg.drive_dir), remote="")
-        stats = drive.stats()
-        vectors = drive.db.execute("SELECT count(DISTINCT path) FROM vectors").fetchone()[0]
-        drive.close()
-    except sqlite3.Error as exc:
-        return False, f"The drive's database couldn't be read ({exc}). Delete .drive.db to start it again"
-    return True, (f"Drive: {plural(stats['files'], 'file')}, {plural(stats['documents_read'], 'document')} read, "
-                  f"{stats['documents_waiting']} still to read, {vectors} searchable by meaning")
+    stats, vectors = {}, 0
+    if (root / ".drive.db").exists():
+        try:
+            drive = Drive(root, Path(cfg.drive_dir), remote="")
+            stats = drive.stats()
+            vectors = drive.db.execute("SELECT count(DISTINCT path) FROM vectors").fetchone()[0]
+            drive.close()
+        except sqlite3.Error as exc:
+            return False, f"The drive's database couldn't be read ({exc}). Delete .drive.db to start it again"
+    known = stats and (f"{plural(stats['files'], 'file')}, {plural(stats['documents_read'], 'document')} read, "
+                       f"{stats['documents_waiting']} still to read, {vectors} searchable by meaning")
+    if why := away(Path(cfg.drive_dir).expanduser()):
+        # only the default, and nothing was ever there: a drive nobody asked for
+        wanted = cfg.drive_dir != Config().drive_dir or bool(stats and stats["files"])
+        return False if wanted else None, without(Path(cfg.drive_dir), why) + (
+            f". What was read before is still found: {known}" if stats and stats["files"] else "")
+    if not stats:
+        return None, "The drive hasn't been read yet: run black-box drive"
+    return True, f"Drive: {known}" + ("" if shutil.which("pdftotext") else
+                                      ". Its PDFs wait until pdftotext is installed (it comes with poppler)")

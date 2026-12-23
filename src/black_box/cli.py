@@ -306,7 +306,7 @@ def _main(argv: list[str] | None) -> int:
         print(install_timer(root))
         return 0
     if args.command == "drive":
-        from .drive import Drive
+        from .drive import Drive, without
         from .embed import get_embedder
 
         drive = Drive(root, Path(load_config().drive_dir), embedder=None if args.find or args.stats else get_embedder())
@@ -317,7 +317,10 @@ def _main(argv: list[str] | None) -> int:
             if not hits:
                 print(f"No file on the drive has \"{args.find}\" in its name or folder.")
         elif not args.stats:
-            print(drive.run(args.minutes * 60))
+            done = drive.run(args.minutes * 60)
+            # not a failure: the timer runs this, and a drive that is away for days would be told as a job that fails
+            print(f"{without(drive.drive, drive.away)}. It is read once it is there."
+                  if drive.away else done)
         if not args.find:
             print(_drive_stats(drive.stats()))
         drive.close()

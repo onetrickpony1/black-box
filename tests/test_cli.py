@@ -98,6 +98,57 @@ def test_doctor_says_why_the_last_backup_failed(box, tmp_path):
     assert ok is False and "the last one on Sun 20 Dec 03:00" in line and "isn't there" in line
 
 
+def test_a_drive_that_isnt_there_is_said(box, tmp_path, capsys):
+    base = ["--data", str(box.root), "drive"]
+    ok, line = doctor._drive(box.root, Config())
+    assert ok is None and "iCloud isn't there" in line and "drive_dir" in line  # only the default: nobody asked for it
+    drive = tmp_path / "clowd"
+    settings(tmp_path, f'drive_dir = "{drive}"\n')
+    assert doctor._drive(box.root, load_config())[0] is False  # before the first reading too
+    assert cli.main(base) == 0  # the timer's job hasn't failed
+    said = capsys.readouterr().out
+    assert f"{drive} isn't there" in said and "drive_dir" in said and "config.toml" in said and "'error'" not in said
+    ok, line = doctor._drive(box.root, load_config())
+    assert ok is False and f"{drive} isn't there" in line and "drive_dir" in line
+
+    drive.mkdir()
+    ok, line = doctor._drive(box.root, load_config())
+    assert ok is False and "is empty" in line
+    (drive / "notes.txt").write_text("A map of the harbour gardens")
+    assert cli.main([*base, "--minutes", "1"]) == 0
+    assert "1 document read, 0 to go" in capsys.readouterr().out
+    ok, line = doctor._drive(box.root, load_config())
+    assert ok is True and line.startswith("Drive: 1 file, 1 document read")
+
+    drive.rename(tmp_path / "elsewhere")
+    ok, line = doctor._drive(box.root, load_config())
+    assert ok is False and "isn't there" in line and "still found: 1 file, 1 document read" in line
+    assert cli.main([*base, "--find", "notes"]) == 0 and "clowd/notes.txt" in capsys.readouterr().out
+
+
+def test_the_usual_drive_is_missed_once_it_has_been_read(box, tmp_path):
+    from black_box.drive import Drive
+
+    drive = tmp_path / "home" / "iCloud"
+    drive.mkdir()
+    assert doctor._drive(box.root, Config())[0] is None  # an empty folder that nothing was ever in
+    (drive / "notes.txt").write_text("A map of the harbour gardens")
+    assert doctor._drive(box.root, Config()) == (None, "The drive hasn't been read yet: run black-box drive")
+    Drive(box.root, drive, remote="").run(30)
+    (drive / "notes.txt").unlink()
+    ok, line = doctor._drive(box.root, Config())
+    assert ok is False and "is empty" in line
+
+
+def test_doctor_doesnt_wait_for_a_drive_that_hangs(box, monkeypatch):
+    from black_box import drive
+
+    monkeypatch.setattr(drive, "LOOK", "import time\ntime.sleep(60)")
+    monkeypatch.setattr(drive.away, "__defaults__", (0.3,))
+    ok, line = doctor._drive(box.root, Config(drive_dir="/x/share"))
+    assert ok is False and "The drive at /x/share doesn't answer" in line
+
+
 def test_a_write_that_fails_halfway_leaves_the_old_file(tmp_path, monkeypatch):
     import os
 
