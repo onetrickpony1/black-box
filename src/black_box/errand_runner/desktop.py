@@ -151,8 +151,10 @@ class Marionette:
             "unhandledPromptBehavior": "ignore", "pageLoadStrategy": "normal",
             "timeouts": {"pageLoad": page_load_ms, "script": 8000}}}})
 
-    def script(self, js: str, *args):
-        return self.call("WebDriver:ExecuteScript", {"script": js, "args": list(args)})
+    def script(self, js: str, *args, sandbox: str = "black-box"):
+        """Runs a script on the page, but not in the page's own world: there it could change the built-in functions the
+        script calls, and with them the answer. The sandbox "system" also sees into closed shadow roots."""
+        return self.call("WebDriver:ExecuteScript", {"script": js, "args": list(args), "sandbox": sandbox})
 
     def close(self) -> None:
         try:
@@ -165,19 +167,40 @@ class Marionette:
             pass
 
 
-# What is at a point on the screen, or has the focus, described for guard.py. Runs in the page.
+# What is at a point on the screen, or has the focus, described for guard.py. Runs in the "system" sandbox: the page can't
+# change what it calls, nor keep a button from it in a closed shadow root.
 PROBE_JS = r"""
 const [sx, sy, mode] = arguments;
 function txt(s, n) { return (s || '').replace(/\s+/g, ' ').trim().slice(0, n || 200); }
+// a component's own part of the page; not the ones Firefox itself has inside a date box or a video
+function shadow(e) { return /^(INPUT|SELECT|TEXTAREA|VIDEO|AUDIO|DETAILS|MARQUEE)$/.test(e.tagName) ? null : e.openOrClosedShadowRoot; }
+function up(e) { return e.openOrClosedAssignedSlot || e.parentElement || (e.getRootNode().nodeType === 11 ? e.getRootNode().host : null); }
+// what shows on it: also the words innerText leaves out, in a component's slots and shadow roots, and a picture's
+function shown(e) {
+  const out = [txt(e.innerText)];
+  let left = 400;
+  function add(s) { s = txt(s); if (s && !out.some(o => o.includes(s))) out.push(s); }
+  function look(k, apart) {
+    if (k.nodeType === 3) return add(k.data);
+    if (k.nodeType !== 1 || --left < 0 || /^(STYLE|SCRIPT|TEMPLATE|LINK)$/.test(k.tagName)) return;
+    if (apart) add(k.innerText);
+    if (k.tagName === 'IMG') add(k.alt);
+    if (k.tagName === 'SLOT') for (const n of k.assignedNodes({flatten: true})) look(n, true);
+    if (shadow(k)) for (const n of shadow(k).childNodes) look(n, true);
+    for (const c of k.children) if (left > 0) look(c, false);
+  }
+  look(e, false);
+  return txt(out.join(' '), 300);
+}
 function clickable(el) {
-  for (let e = el; e && e.nodeType === 1; e = e.parentElement) {
+  for (let e = el; e && e.nodeType === 1; e = up(e)) {
     const t = e.tagName.toLowerCase();
     if (['a','button','input','select','textarea','label','summary','option'].includes(t)) return e;
     const r = e.getAttribute('role');
     if (r && /^(button|link|checkbox|radio|menuitem|option|tab|switch)$/.test(r)) return e;
     if (e.hasAttribute('onclick') || e.isContentEditable) return e;
   }
-  for (let e = el; e && e.nodeType === 1; e = e.parentElement) {
+  for (let e = el; e && e.nodeType === 1; e = up(e)) {
     try { if (e.ownerDocument.defaultView.getComputedStyle(e).cursor === 'pointer') return e; } catch (x) {}
   }
   return el;
@@ -202,12 +225,12 @@ function info(e, withForm) {
   const href = t === 'a' ? (e.getAttribute('href') || '') : '';
   const out = {
     kind: 'element', tag: t, type: type, role: e.getAttribute('role') || '',
-    text: t === 'select' ? txt(e.options[e.selectedIndex] ? e.options[e.selectedIndex].text : '') : txt(e.innerText),
+    text: t === 'select' ? txt(e.options[e.selectedIndex] ? e.options[e.selectedIndex].text : '') : shown(e),
     value: (t === 'button' || (t === 'input' && ['submit','button','image','reset'].includes(type))) ? txt(e.value, 80) : '',
     aria: txt(e.getAttribute('aria-label') || '', 120), title: txt(e.getAttribute('title') || '', 120),
     name: e.getAttribute('name') || '', id: e.id || '', placeholder: e.getAttribute('placeholder') || '',
     autocomplete: e.getAttribute('autocomplete') || '', label: labelText(e),
-    href: t === 'a' ? e.href : '', link: t === 'a' && !!href && !href.startsWith('#') && !href.toLowerCase().startsWith('javascript:'),
+    href: t === 'a' ? e.href : '', link: t === 'a' && !!href && !href.trim().startsWith('#') && !/^javascript:/i.test(e.href),
     checked: ('checked' in e && (type === 'checkbox' || type === 'radio')) ? e.checked : (e.getAttribute('aria-checked') === 'true'),
     disabled: !!e.disabled || e.getAttribute('aria-disabled') === 'true',
     editable: !!e.isContentEditable,
@@ -237,7 +260,7 @@ if (mode === 'focus') {
     if (!inner) return {kind: 'iframe', src: el.src, url: location.href};
     el = inner.activeElement;
   }
-  while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+  while (el && shadow(el) && shadow(el).activeElement) el = shadow(el).activeElement;
   if (!el || el === doc.body || el === doc.documentElement) return {kind: 'none', url: location.href};
   return info(el, true);
 }
@@ -251,7 +274,7 @@ while (el && (el.tagName === 'IFRAME' || el.tagName === 'FRAME')) {
   const r = el.getBoundingClientRect();
   x -= r.left + el.clientLeft; y -= r.top + el.clientTop; el = inner.elementFromPoint(x, y);
 }
-while (el && el.shadowRoot) { const inner = el.shadowRoot.elementFromPoint(x, y); if (!inner || inner === el) break; el = inner; }
+while (el && shadow(el)) { const inner = shadow(el).elementFromPoint(x, y); if (!inner || inner === el) break; el = inner; }
 return info(clickable(el), true);
 """
 
@@ -996,7 +1019,7 @@ class Desktop:
         for attempt in range(3):
             try:
                 self._page(self._front)
-                return self._page(lambda mn: mn.script(PROBE_JS, x, y, mode))
+                return self._page(lambda mn: mn.script(PROBE_JS, x, y, mode, sandbox="system"))
             except MarionetteError as exc:
                 if "alert" in exc.error or "prompt" in exc.error:
                     text = self._page(lambda mn: mn.call("WebDriver:GetAlertText"))

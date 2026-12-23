@@ -594,7 +594,9 @@ and, for a delivery errand, the parcels black-box knows from the mail. The model
 
 **Safety, in code.** Each action is judged by `guard.py` with a fresh look at the page through Firefox's Marionette
 (on 127.0.0.1, port chosen by Firefox, written into the profile): the element under the cursor, read by
-`elementFromPoint` (through same-origin frames and shadow roots), or the one with the focus.
+`elementFromPoint` (through same-origin frames and shadow roots, closed ones too), or the one with the focus. Every script
+that reads a page runs in a sandbox apart from the page's own, so a page that replaces the browser's built-in functions
+changes nothing in what is found.
 
 - *A final step needs the owner's yes.* A click is final if the model says `commits=true`, or if what is really
   there looks final: a button whose words say pay, confirm, complete booking, send, cancel membership, subscribe,
@@ -628,6 +630,11 @@ and, for a delivery errand, the parcels black-box knows from the mail. The model
 - *Addresses:* http and https only, without a user name in them; on the bench, only the bench.
 - *Budgets:* 80 actions and 20 minutes of working time (the wait for the owner's answers doesn't count); after
   that only `finish` works. The supervisor ends the Claude session past the whole errand's limit.
+- *What a page can still do.* The rules go by what a page says about its own buttons and what the browser knows of its
+  forms, not by what its scripts do. A page out to deceive can put "Next" on a button that orders, order from a plain link or
+  from any other spot that is clicked, write a button's words in a picture, act on a key as it is pressed, or put something
+  else under the mouse in the moment between the check and the click. No check of the page can tell that. What limits
+  the harm is that a card number, a password or a code is never typed, and that the owner is sent the last screenshot.
 - *Stop:* "stop the errand" (`stop_errand`) writes `stop` in the folder. Every tool checks it first and refuses,
   a pending question returns at once, and the supervisor ends the session 15 seconds later.
 - *A dry run* (`dry_run`) refuses every final step even after a yes. From the chat it means the owner only wants to know
@@ -764,7 +771,8 @@ and `result.json` (the tools server), `answer.json` and `stop` (the chat or the 
 
 **Tests.** `tests/test_errand_runner.py` runs the rules, the tools, the supervisor and the chat's side with a fake
 desktop and a fake Claude, in the normal suite. `tests/test_let_go.py` does a whole errand past a stand-in for a
-strict check in a real hidden Firefox (`BLACK_BOX_REAL=1`, half a minute). `python -m bench errands SCENARIO...` (with `PYTHONPATH=src`) runs
+strict check in a real hidden Firefox (`BLACK_BOX_REAL=1`, half a minute), and `tests/test_probe.py` tries what the check
+sees of misleading pages in a Firefox without a window (the same setting, ten seconds). `python -m bench errands SCENARIO...` (with `PYTHONPATH=src`) runs
 real errands on the bench (see `bench/README.md`) with the real `claude`: a fresh bench, profile and data folder
 for each, a browser whose proxy sends everything but 127.0.0.1 nowhere, the harness playing the owner (yes to an
 approval, no to a choice in a dry run, the bench's hand-off for a sign-in or captcha), and the bench's grader on

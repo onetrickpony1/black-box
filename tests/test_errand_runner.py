@@ -1788,6 +1788,36 @@ def test_nothing_is_typed_into_a_check():
     assert guard.judge_type(" ", frame).owner == "captcha"
 
 
+def controlled(answers=None):
+    """A Desktop on a stand-in for Marionette, which notes what it is asked. `answers` gives a script's answer."""
+    calls = []
+
+    class Firefox(desktop.Marionette):
+        def __init__(self):
+            pass
+
+        def call(self, name, params=None):
+            calls.append((name, params or {}))
+            if name == "WebDriver:ExecuteScript":
+                return True if "hasFocus" in params["script"] else answers(params) if answers else {}
+
+        def close(self):
+            calls.append(("close", {}))
+
+    d = desktop.Desktop()
+    d.popups = lambda: []
+    d.marionette = lambda: setattr(d, "_mn", d._mn or Firefox()) or d._mn
+    return d, calls
+
+
+def test_every_script_runs_apart_from_the_pages_own():
+    d, calls = controlled()
+    for look in (lambda: d.probe(5, 5), d.focus, d.page_text, d.touch_map, d.human_check, d.check_passed, d._form_before):
+        look()
+    scripts = [params for name, params in calls if name == "WebDriver:ExecuteScript"]
+    assert len(scripts) >= 7 and all(params.get("sandbox") for params in scripts)
+
+
 def test_the_supervisor_closes_the_browser_the_errand_opened_again(store):
     folder = errand(store)
     d = FakeDesktop()
