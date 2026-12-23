@@ -48,6 +48,33 @@ def test_set_birthday_makes_the_note_and_one_yearly_reminder(sched):
     assert len(list((store.root / "people").glob("luke*.md"))) == 1
 
 
+def test_a_changed_birthday_leaves_the_reminder_of_someone_with_a_longer_name(sched):
+    store = sched.store
+    for name, day in (("Sam", "09-09"), ("Sam Vella", "05-04"), ("Anna Sam", "03-02")):
+        people.set_birthday(store, sched, name, day, now=NOW)
+    people.set_birthday(store, sched, "Sam", "09-10", now=NOW)
+    assert sorted((r["text"], r["when"][5:10]) for r in sched.reminders()) == [
+        ("🎂 Anna Sam's birthday today", "03-02"), ("🎂 Sam Vella's birthday today", "05-04"),
+        ("🎂 Sam's birthday today", "09-10")]
+
+
+def test_older_birthday_reminders_without_a_person_go_by_the_whole_name(sched):
+    store = sched.store
+    kept = ("Sam Vella's birthday", "Anna Sam's birthday", "Order a cake for Sam's birthday")
+    for text in ("🎂 Sam's birthday today", "sam’s birthday!", "Sam's birthday", *kept):
+        sched.remind("2027-09-09", text, repeat="yearly", now=NOW)
+    people.set_birthday(store, sched, "Sam", "09-10", now=NOW)
+    assert sorted(r["text"] for r in sched.reminders()) == sorted([*kept, "🎂 Sam's birthday today"])
+
+
+def test_a_birthday_reminder_whose_note_was_renamed_is_replaced(sched):
+    store = sched.store
+    people.set_birthday(store, sched, "Sam", "09-09", now=NOW)
+    (store.root / "people/sam.md").rename(store.root / "people/sam-the-baker.md")
+    people.set_birthday(store, sched, "Sam", "09-10", now=NOW)
+    assert [(r["when"][:10], r["person"]) for r in sched.reminders()] == [("2027-09-10", "people/sam-the-baker.md")]
+
+
 def test_set_birthday_keeps_what_the_note_had_and_refuses_bad_dates(sched):
     store = sched.store
     store.file_note("people", "Sarah", "Her mum is ill.", when="2026-12-01")

@@ -200,13 +200,16 @@ def set_birthday(store: Store, schedule, person: str, when: str, now: datetime |
 def _keep_reminder(schedule, rel: str, title: str, birthday, now: datetime) -> list[dict]:
     """The reminders with this person's old birthday reminders cancelled and one new yearly one added."""
     items = schedule.reminders(include_done=True, strict=True)
-    names = [_pattern(title)]
+    # one from before reminders had a person, or whose note was renamed since, is known by its text: this whole name only
+    text = re.compile(rf"\W*{re.escape(title)}(?:['’]s?)? birthday(?: is)?(?: today)?\W*", re.IGNORECASE)
     for item in items:
         if item.get("done"):
             continue
-        ours = item.get("person") == rel or (
-            item.get("repeat") == "yearly" and "birthday" in item["text"].casefold()
-            and any(n.search(item["text"]) for n in names))
+        whose = str(item.get("person") or "")
+        if whose and (schedule.store.root / whose).exists():
+            ours = whose == rel
+        else:
+            ours = item.get("repeat") == "yearly" and bool(text.fullmatch(item["text"]))
         if ours:
             item["done"] = True
             item["cancelled"] = True
