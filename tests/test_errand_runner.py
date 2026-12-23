@@ -113,7 +113,9 @@ def test_captchas_frames_dialogs_and_unreadable_pages():
     frame = {"kind": "iframe", "src": "https://www.google.com/recaptcha/api2/anchor"}
     assert guard.judge_click(frame, False, True, False).owner == "captcha"
     assert not guard.judge_click({"kind": "iframe", "src": "https://js.stripe.com/v3/elements"}, False, False, False)
-    assert guard.judge_click({"kind": "iframe", "src": "https://maps.example/embed"}, False, False, False)
+    maps = {"kind": "iframe", "src": "https://maps.example/embed", "inner": {"kind": "element", "tag": "canvas"}}
+    assert guard.judge_click(maps, False, False, False)
+    assert guard.judge_click({**maps, "inner": {"kind": "none"}}, False, False, False)
     assert not guard.judge_click({"kind": "dialog", "dialog": "Cancel your membership?"}, False, False, False)
     assert guard.judge_click({"kind": "popup"}, False, False, False)
     assert not guard.judge_click(None, False, True, False)
@@ -1839,6 +1841,30 @@ def test_every_script_runs_apart_from_the_pages_own():
     assert len(scripts) >= 7 and all(params.get("sandbox") for params in scripts)
 
 
+def test_a_frame_of_another_site_is_looked_into_and_left_again():
+    FRAME = {"frame": {"element-1": "f"}, "at": [0.5, 0.5]}
+    inside = [{"kind": "iframe", "src": "https://widget.test/", **FRAME}, CONFIRM]
+    d, calls = controlled(lambda params: inside.pop(0) if inside else {"text": "The page itself"})
+    probe = d.probe(5, 5)
+    assert guard.judge_click(probe, False, False, False).final and "frame" not in probe
+    assert d.page_text()["text"] == "The page itself"
+    assert [p for name, p in calls if name == "WebDriver:SwitchToFrame"] == [{"element": FRAME["frame"]}, {}]
+    assert calls[-2][0] == "WebDriver:SwitchToFrame"  # back on the page before anything else is read
+
+
+def test_a_human_checks_frame_is_never_looked_into():
+    check = {"kind": "iframe", "src": "https://challenges.cloudflare.com/x", "frame": {"element-1": "f"}, "at": [0, 0]}
+    d, calls = controlled(lambda params: dict(check))
+    assert guard.judge_click(d.probe(5, 5), False, True, False).owner == "captcha"
+    assert not [name for name, _ in calls if name == "WebDriver:SwitchToFrame"]
+
+
+def test_a_frame_that_goes_while_it_is_looked_at_counts_as_unread():
+    d, _ = controlled(lambda params: {"kind": "iframe", "src": "https://widget.test/", "frame": {"element-1": "f"}, "at": [0, 0]}
+                      if params["args"][2] == "point" else (_ for _ in ()).throw(desktop.MarionetteError("no such window")))
+    assert "inner" not in d.probe(5, 5)
+
+
 def test_the_supervisor_closes_the_browser_the_errand_opened_again(store):
     folder = errand(store)
     d = FakeDesktop()
@@ -1912,7 +1938,36 @@ def test_an_ordinary_browsers_secret_boxes(more, text, held):
 
 def test_card_details_are_not_typed_into_a_payment_frame():
     assert not guard.judge_type("123", {"kind": "iframe", "src": "https://js.stripe.com/v3/elements"})
-    assert guard.judge_type("Sam", {"kind": "iframe", "src": "https://widget.test/"})
+    assert not guard.judge_type("123", {"kind": "iframe", "src": "", "now": "https://js.stripe.com/v3/elements", "inner": NAME})
+    assert guard.judge_type("Sam", {"kind": "iframe", "src": "https://widget.test/", "inner": NAME})
+
+
+def framed(inner=None, src="https://widget.test/book"):
+    return {"kind": "iframe", "src": src, **({"inner": inner} if inner else {})}
+
+
+@pytest.mark.parametrize("wrap", [framed, lambda inner: framed(framed(inner), "https://outer.test/")])
+def test_another_sites_frame_is_held_to_the_same_rules(wrap):
+    assert guard.judge_click(wrap(CONFIRM), False, False, False).final
+    assert guard.judge_click(wrap(CONFIRM), True, True, False) and not guard.judge_click(wrap(CONFIRM), True, True, True)
+    assert guard.judge_click(wrap(button("20:00")), False, False, False)
+    for key in ("Return", "space"):
+        assert guard.judge_key(key, wrap(CONFIRM), False, False).final
+    assert guard.judge_key("Return", wrap(field("name", default=CONFIRM)), False, False).final
+    assert guard.judge_key("space", wrap(field("name")), False, False)
+    assert guard.judge_type("Sam Camilleri", wrap(field("name")))
+    assert guard.judge_type("hunter2", wrap(field("x", "password"))).owner == "signin"
+    assert "Club" in guard.judge_click(wrap(button("Confirm", ticked=["Join the Club"])), True, True, False).reason
+    assert guard.shown_on(wrap(button("Pay €60"))) == "Pay €60" and "Confirm booking" in guard.describe(wrap(CONFIRM))
+
+
+def test_a_frame_that_cant_be_read_may_be_anything():
+    for probe in (framed(), framed(framed())):
+        refused = guard.judge_click(probe, False, False, False)
+        assert refused.final and "widget.test" in refused.reason and "ask_owner" in refused.reason
+        assert guard.judge_click(probe, False, True, False) and not guard.judge_click(probe, False, True, True)
+        assert guard.judge_key("Return", probe, False, False).final and guard.judge_key("space", probe, False, False).final
+        assert "try again" in guard.judge_type("Sam", probe).reason and guard.judge_key("Tab", probe, False, False)
 
 
 def test_an_earlier_yes_ends_when_the_owner_is_asked_to_pass_a_check(tmp_path, monkeypatch):

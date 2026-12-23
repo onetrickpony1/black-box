@@ -14,13 +14,14 @@ A probe is a dict:
     form      {"action", "method", "ticked": [labels of ticked checkboxes], "default": probe of its first submit, with
               where that one sends it}
     implied   as a form's default: it has no button, and the browser itself sends it on Return
-    src       an iframe's address
+    src       an iframe's address, and `now` where it is by now
+    inner     a probe of what is there inside another site's frame ("iframe"), which can be a frame again. Without it the
+              frame couldn't be read, so it may be anything
     dialog    the text of an open alert or confirm dialog
     plain     True when it was read through the accessibility interface (a11y.py), which doesn't tell a form's
               address or a button's part in it: then every button that may send a form counts as a final step.
               With kind "none" it means that nothing there could be read, which isn't the same as nothing there
     near      with plain: the words beside a box
-    inner     with plain: a probe of what is there inside another site's frame ("iframe")
 """
 
 from __future__ import annotations
@@ -199,16 +200,35 @@ def without_amounts(text: str) -> str:
     return text
 
 
+def _innermost(probe: dict) -> dict:
+    """What is really there: the probe itself, or what is inside the frame, or the frame inside that one."""
+    while probe.get("inner"):
+        probe = probe["inner"]
+    return probe
+
+
+def _address(frame: dict) -> str:
+    """Where a frame's page comes from: the address it was given and the one it is at now."""
+    return f"{frame.get('src') or ''} {frame.get('now') or ''}".strip()
+
+
+def _site(frame: dict) -> str:
+    try:
+        return urlsplit(_address(frame).split(" ")[-1]).netloc or "the page"
+    except ValueError:
+        return "the page"
+
+
 def shown_on(probe: dict | None) -> str:
     """All that is written on what is pressed: its label, a dialog's words, what is inside a frame."""
     probe = probe or {}
-    inner = probe.get("inner") or {}
-    return " / ".join(p for p in (label_of(probe), str(probe.get("dialog") or ""), label_of(inner)) if p)
+    inner = _innermost(probe)
+    return " / ".join(p for p in (label_of(probe), str(probe.get("dialog") or ""), label_of(inner) if inner is not probe else "") if p)
 
 
 def pressed_by(key: str, focus: dict | None) -> dict | None:
     """What a key presses: the thing in focus, or from a form's box the form's first button."""
-    box = (focus or {}).get("inner") or focus or {}
+    box = _innermost(focus or {})
     default = (box.get("form") or {}).get("default")
     if default and box.get("tag") in ("input", "select") and box.get("type") not in ("submit", "button", "image") and \
             not (key == "space" and box.get("type") in ("checkbox", "radio")):
@@ -282,8 +302,8 @@ def describe(probe: dict | None) -> str:
     if kind == "dialog":
         return f"a browser dialog: {probe.get('dialog', '')[:160]!r}"
     if kind == "iframe":
-        out = f"an embedded frame from {urlsplit(str(probe.get('src') or '')).netloc or 'the page'}"
-        return f"{describe(probe['inner'])}, in {out}" if (probe.get("inner") or {}).get("kind") == "element" else out
+        out = f"an embedded frame from {_site(probe)}"
+        return f"{describe(probe['inner'])}, in {out}" if (probe.get("inner") or {}).get("kind") in ("element", "iframe") else out
     if kind == "none":
         return "nothing that can be read" if probe.get("plain") else "the empty page"
     tag = probe.get("tag", "?")
@@ -307,7 +327,7 @@ def describe(probe: dict | None) -> str:
 
 def _is_captcha(probe: dict) -> bool:
     if probe.get("kind") == "iframe":
-        return bool(CAPTCHA_FRAMES.search(str(probe.get("src") or ""))) or \
+        return bool(CAPTCHA_FRAMES.search(_address(probe))) or \
             bool(probe.get("inner")) and _is_captcha(probe["inner"])
     fields = " ".join(str(probe.get(k) or "") for k in ("text", "aria", "label", "name", "id", "placeholder", "title"))
     return bool(CAPTCHA.search(fields)) or str(probe.get("name") or "").lower() == "captcha"
@@ -322,9 +342,10 @@ def is_final(probe: dict | None) -> str:
         words = final_words(probe.get("dialog", ""))
         return f"the browser dialog asks {words!r}" if words else ""
     if kind == "iframe":
-        src = str(probe.get("src") or "")
-        return f"it is inside a payment frame ({urlsplit(src).netloc})" if PAY_FRAMES.search(src) else \
-            is_final(probe.get("inner"))
+        if PAY_FRAMES.search(_address(probe)):
+            return f"it is inside a payment frame ({_site(probe)})"
+        return is_final(probe["inner"]) if probe.get("inner") else \
+            f"it is inside a frame from {_site(probe)} that can't be read, so it may be anything"
     if kind != "element":
         return ""
     tag, typ, role = probe.get("tag", ""), probe.get("type", ""), probe.get("role", "")
@@ -361,7 +382,7 @@ def is_final(probe: dict | None) -> str:
 
 def ticked_extras(probe: dict | None) -> list[str]:
     """Ticked boxes in the form a final click submits that add something nobody asked for."""
-    form = ((probe or {}).get("inner") or probe or {}).get("form") or {}
+    form = _innermost(probe or {}).get("form") or {}
     return [t for t in form.get("ticked") or [] if OPT_IN.search(str(t))]
 
 
@@ -438,7 +459,7 @@ def judge_click(probe: dict | None, commits: bool, approved: bool, dry_run: bool
 
 def _unread(probe: dict) -> bool:
     """Whether the accessibility interface tells nothing about what is there."""
-    probe = probe.get("inner") or probe
+    probe = _innermost(probe)
     return bool(probe.get("plain")) and probe.get("kind") == "none"
 
 
@@ -461,7 +482,7 @@ def judge_key(key: str, focus: dict | None, approved: bool, dry_run: bool) -> Ve
     if _unread(focus) and not _is_captcha(focus):
         return Verdict(False, "Refused: what has the focus can't be read, so what this key would do isn't known. Click "
                               "into the box or on the button itself instead.")
-    if focus.get("inner") and not _is_captcha(focus) and not PAY_FRAMES.search(str(focus.get("src") or "")):
+    while focus.get("inner") and not _is_captcha(focus) and not PAY_FRAMES.search(_address(focus)):
         focus = focus["inner"]
     target = focus
     ticks = focus.get("type") in ("checkbox", "radio") and focus.get("tag") == "input"
@@ -493,11 +514,18 @@ def judge_type(text: str, focus: dict | None) -> Verdict:
         return Verdict(False, "A browser dialog is open: deal with it first.")
     if focus.get("kind") == "iframe" and _is_captcha(focus):  # a typed space ticks its box
         return Verdict(False, "That is a captcha. Never solve one: ask_owner with kind 'captcha'.", owner="captcha")
-    if focus.get("kind") == "iframe" and CARD_FRAMES.search(str(focus.get("src") or "")):
-        return Verdict(False, "Refused: that is a payment frame, and only the owner types card details.", owner="signin")
+    frame = focus
+    while frame.get("kind") == "iframe":
+        if CARD_FRAMES.search(_address(frame)):
+            return Verdict(False, "Refused: that is a payment frame, and only the owner types card details.", owner="signin")
+        if not frame.get("inner"):
+            return Verdict(False, f"Refused: the box is inside a frame from {_site(frame)} that can't be read, so it may be for "
+                                  "a password. Wait a moment and try again. If it stays like this, look for another way on the "
+                                  "page, or finish with 'needs_owner'.")
+        frame = frame["inner"]
     if _unread(focus):
         return Verdict(False, "Refused: no box that can be read has the focus. Click into the box first.")
-    focus = focus.get("inner") or focus
+    focus = _innermost(focus)
     if focus.get("kind") != "element":
         return Verdict(True)
     if _is_captcha(focus):

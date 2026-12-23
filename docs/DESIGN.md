@@ -594,7 +594,7 @@ and, for a delivery errand, the parcels black-box knows from the mail. The model
 
 **Safety, in code.** Each action is judged by `guard.py` with a fresh look at the page through Firefox's Marionette
 (on 127.0.0.1, port chosen by Firefox, written into the profile): the element under the cursor, read by
-`elementFromPoint` (through same-origin frames and shadow roots, closed ones too), or the one with the focus. Every script
+`elementFromPoint` (through frames and shadow roots, closed ones too), or the one with the focus. Every script
 that reads a page runs in a sandbox apart from the page's own, so a page that replaces the browser's built-in functions
 changes nothing in what is found.
 
@@ -611,6 +611,9 @@ changes nothing in what is found.
   by the browser itself: Enter there is final when the form posts, goes to an address as above, or the box is for an email
   address, a phone number or a message, but not in a search box. Other keys are an allow-list (Tab, arrows, Escape, BackSpace...): no browser
   shortcuts.
+- *Frames.* A booking form or a sign-in box is often another site's, in a frame. Marionette goes into the frame, and into one
+  inside that, and what is there is held to the same rules. When it can't be read, a click, Enter or space there is a final
+  step and nothing is typed. A payment frame is final whatever is in it, and a human check's isn't looked into.
 - *An approval* comes only from `ask_owner` with kind approve or choose and an answer that is a plain yes or names one
   of the choices, and nothing else. "Yes but 8pm", "yes?", "you sure" and "yes 👎" are passed on as what the owner said and
   allow nothing: beside ordinary punctuation and friendly symbols (`HARMLESS` in session.py), only a symbol from the

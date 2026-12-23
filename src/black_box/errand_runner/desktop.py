@@ -26,10 +26,12 @@ import time
 from pathlib import Path
 
 from .form import FORM_JS, lost
+from .guard import CAPTCHA_FRAMES
 
 WIDTH, HEIGHT = 1024, 768
 JPEG_QUALITY = 70
 START_TIMEOUT = 40.0
+FRAMES = 6  # frames within frames looked into: what is deeper counts as something that can't be read
 PATIENCE = 12.0  # for a page that shows but never finishes loading (a picture or a script that hangs)
 
 PREFS = {
@@ -112,6 +114,11 @@ class MarionetteError(RuntimeError):
         super().__init__(f"{error}: {message}")
         self.error = error
         self.message = message
+
+
+def _dialog(exc: MarionetteError) -> bool:
+    """Whether a script couldn't run because an alert or confirm dialog is open."""
+    return "alert" in exc.error or "prompt" in exc.error
 
 
 class Marionette:
@@ -262,29 +269,40 @@ function info(e, withForm) {
   }
   return out;
 }
-let doc = document, win = window, el;
+// a frame, or an <object> or <embed> with a page in it
+function holds(e) { return /^I?FRAME$/.test(e.tagName) || (/^(OBJECT|EMBED)$/.test(e.tagName) && !!e.browsingContext); }
+// for Desktop._look, which runs this again inside it. `own` when it is a page of this site itself
+function framed(e, at) {
+  const page = e.contentDocument;
+  return {kind: 'iframe', src: String(e.src || e.data || ''), url: location.href, frame: e, at: at,
+          own: !!page && page.nodePrincipal.equals(document.nodePrincipal)};
+}
+// where a point is in a frame, in parts of its width and height, also when the page has it turned or drawn bigger. null when
+// that can't be told
+function inside(e, x, y) {
+  const q = e.getBoxQuads({box: 'content'})[0];
+  if (!q || Math.abs(q.p1.x + q.p3.x - q.p2.x - q.p4.x) + Math.abs(q.p1.y + q.p3.y - q.p2.y - q.p4.y) > 1) return null;
+  const a = [q.p2.x - q.p1.x, q.p2.y - q.p1.y], b = [q.p4.x - q.p1.x, q.p4.y - q.p1.y], d = a[0] * b[1] - a[1] * b[0];
+  x -= q.p1.x; y -= q.p1.y;
+  return Math.abs(d) < 1 ? null : [(x * b[1] - y * b[0]) / d, (a[0] * y - a[1] * x) / d];
+}
+let el;
 if (mode === 'focus') {
-  el = doc.activeElement;
-  while (el && (el.tagName === 'IFRAME' || el.tagName === 'FRAME')) {
-    let inner = null; try { inner = el.contentDocument; } catch (x) {}
-    if (!inner) return {kind: 'iframe', src: el.src, url: location.href};
-    el = inner.activeElement;
-  }
+  el = document.activeElement;
   while (el && shadow(el) && shadow(el).activeElement) el = shadow(el).activeElement;
-  if (!el || el === doc.body || el === doc.documentElement) return {kind: 'none', url: location.href};
-  return info(el, true);
+  if (!el || ((el === document.body || el === document.documentElement) && !el.isContentEditable)) return {kind: 'none', url: location.href};
+  return holds(el) ? framed(el, null) : info(el, true);
 }
 const dpr = window.devicePixelRatio || 1;
-let x = sx / dpr - window.mozInnerScreenX, y = sy / dpr - window.mozInnerScreenY;
+let x = mode === 'inside' ? sx * innerWidth : sx / dpr - window.mozInnerScreenX;
+let y = mode === 'inside' ? sy * innerHeight : sy / dpr - window.mozInnerScreenY;
 if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) return {kind: 'none', url: location.href};
-el = doc.elementFromPoint(x, y);
-while (el && (el.tagName === 'IFRAME' || el.tagName === 'FRAME')) {
-  let inner = null; try { inner = el.contentDocument; } catch (e) {}
-  if (!inner) return {kind: 'iframe', src: el.src, url: location.href};
-  const r = el.getBoundingClientRect();
-  x -= r.left + el.clientLeft; y -= r.top + el.clientTop; el = inner.elementFromPoint(x, y);
-}
+el = document.elementFromPoint(x, y);
 while (el && shadow(el)) { const inner = shadow(el).elementFromPoint(x, y); if (!inner || inner === el) break; el = inner; }
+if (el && holds(el)) {
+  const at = inside(el, x, y);
+  return at && (Math.min(...at) < 0 || Math.max(...at) > 1) ? {kind: 'none', url: location.href} : framed(el, at);  // or its border
+}
 return info(clickable(el), true);
 """
 
@@ -470,6 +488,7 @@ class Desktop:
         self.forbidden: list[str] = []
         self.runtime: Path | None = None
         self._mn: Marionette | None = None
+        self._deep = False  # whether it was last pointed at a frame, not at the page itself
         self._private_at = 0.0
         self.offline, self.downloads = False, None
         self.page = ""  # where it was when it let go of the browser
@@ -968,7 +987,7 @@ class Desktop:
                 raise DesktopError("Firefox's Marionette port isn't known")
             mn = Marionette(self.port)
             mn.start()
-            self._mn = mn
+            self._mn, self._deep = mn, False
         return self._mn
 
     def release(self) -> None:
@@ -979,9 +998,22 @@ class Desktop:
             self._mn.close()
             self._mn = None
 
+    def _top(self) -> Marionette:
+        """Marionette, pointed at the page itself and not at a frame that was looked into."""
+        mn = self.marionette()
+        if self._deep:
+            try:
+                mn.call("WebDriver:SwitchToFrame", {})
+            except MarionetteError as exc:
+                if _dialog(exc):
+                    raise
+                raise DesktopError("the page couldn't be gone back to from a frame") from exc
+            self._deep = False
+        return mn
+
     def _page(self, fn):
         try:
-            return fn(self.marionette())
+            return fn(self._top())
         except (OSError, DesktopError):
             self.release()  # a broken connection: one fresh try
             return fn(self.marionette())
@@ -1025,14 +1057,39 @@ class Desktop:
         if others and here:
             mn.call("WebDriver:SwitchToWindow", {"handle": here, "focus": False})
 
+    def _look(self, mn: Marionette, x: float, y: float, mode: str, depth: int = 0) -> dict:
+        """Runs the probe on the page, and where a frame is there, in that frame too. What is in one of the site's own pages
+        is told as if it stood on the page. For another site's it is `inner`: without that the frame couldn't be read, and
+        guard.py takes it for anything. A human check isn't looked into."""
+        got = mn.script(PROBE_JS, x, y, mode, sandbox="system")
+        if not isinstance(got, dict) or got.get("kind") != "iframe":
+            return got
+        frame, at, own = got.pop("frame", None), got.pop("at", None), got.pop("own", False)
+        if not frame or not (at or mode == "focus") or depth >= FRAMES or \
+                (not own and CAPTCHA_FRAMES.search(str(got.get("src") or ""))):
+            return got
+        try:
+            self._deep = True
+            mn.call("WebDriver:SwitchToFrame", {"element": frame})
+            inner = self._look(mn, *(at or (0, 0)), "focus" if mode == "focus" else "inside", depth + 1)
+        except MarionetteError as exc:
+            if _dialog(exc):
+                raise
+            return got
+        if own and inner:
+            return inner
+        if isinstance(inner, dict):
+            got.update(inner=inner, now=str(inner.get("url") or ""))
+        return got
+
     def _probe(self, x: int, y: int, mode: str) -> dict | None:
         for attempt in range(3):
             try:
                 self._page(self._front)
-                return self._page(lambda mn: mn.script(PROBE_JS, x, y, mode, sandbox="system"))
+                return self._page(lambda mn: self._look(mn, x, y, mode))
             except MarionetteError as exc:
-                if "alert" in exc.error or "prompt" in exc.error:
-                    text = self._page(lambda mn: mn.call("WebDriver:GetAlertText"))
+                if _dialog(exc):
+                    text = self.marionette().call("WebDriver:GetAlertText")
                     return {"kind": "dialog", "dialog": str(text or "")}
                 time.sleep(0.5 * (attempt + 1))  # navigating: try again shortly
             except (OSError, DesktopError):

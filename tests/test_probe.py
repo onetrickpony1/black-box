@@ -59,7 +59,7 @@ class Browser:
 
     def run(self, js, *args):
         """In the page's own world, as the page's scripts."""
-        return self.desktop.marionette().call("WebDriver:ExecuteScript", {"script": js, "args": list(args)})
+        return self.desktop._top().call("WebDriver:ExecuteScript", {"script": js, "args": list(args)})
 
     def probe(self, css, dx=0.5, dy=0.5):
         x, y = self.run("const r = document.querySelector(arguments[0]).getBoundingClientRect(); return [mozInnerScreenX + "
@@ -144,6 +144,54 @@ def test_a_button_in_a_web_component_is_seen(browser, mode):
     assert guard.is_final(browser.probe("#b")) and guard.is_final(browser.probe("#i", 0.1))
     assert guard.is_final(browser.probe("#c", 0.2))
     assert browser.probe("#c", 0.8)["type"] == "password"
+
+
+# frames
+
+WIDGET = """<button id=b style="position:absolute;left:0;top:0;width:150px;height:40px">Confirm booking</button>
+    <button type=button style="position:absolute;left:200px;top:0;width:100px;height:40px">20:00</button>
+    <input type=password style="position:absolute;left:0;top:60px;width:150px;height:30px" autofocus>
+    <p style="position:absolute;left:200px;top:100px;width:150px">Which table?</p>"""
+
+
+@pytest.mark.parametrize("frame", [
+    '<iframe src="OTHER/in"', '<iframe sandbox="allow-scripts allow-forms" src="/in"', '<iframe src="/in"',
+    '<iframe src="/nest"', '<iframe src="OTHER/nest"', '<object type="text/html" data="OTHER/in"',
+    '<embed type="text/html" src="OTHER/in"'])
+def test_what_is_in_a_frame_is_seen(browser, frame):
+    tag = frame[1:].split()[0]
+    browser.open(f"<p>Book here</p>{frame} id=f style='border:0;width:400px;height:200px'></{tag}>", **{
+        "in": WIDGET, "nest": "<body style='margin:0'><iframe src='OTHER/in' style='border:0;width:400px;height:200px'></iframe>"})
+    assert final(browser.probe("#f", 75 / 400, 20 / 200))
+    assert not final(browser.probe("#f", 250 / 400, 20 / 200)) and "20:00" in guard.describe(browser.probe("#f", 250 / 400, 0.1))
+    assert not final(browser.probe("#f", 260 / 400, 125 / 200)) and browser.probe("p")["text"] == "Book here"
+
+
+@pytest.mark.parametrize("style", ["transform:scale(1.5);transform-origin:0 0", "padding:30px 0 0 40px", "border:12px solid",
+                                   "transform:rotate(180deg)", "zoom:1.5", "margin-top:1500px"])
+@pytest.mark.parametrize("site", ["OTHER", ""])
+def test_a_frame_that_is_moved_turned_or_drawn_bigger(browser, style, site):
+    browser.open(f"<div id=d><iframe id=f src='{site}/in' style='border:0;width:400px;height:200px;{style}'></iframe></div>",
+                 **{"in": WIDGET})
+    browser.run("document.getElementById('f').scrollIntoView()")
+    time.sleep(0.2)
+    # where the page shows the middle of the button, by the browser's own reckoning
+    x, y = browser.desktop._page(lambda mn: mn.script("""const f = document.getElementById('f'), q = f.getBoxQuads({box: 'content'})[0];
+        const u = 75 / 400, v = 20 / 200, at = k => q.p1[k] + u * (q.p2[k] - q.p1[k]) + v * (q.p4[k] - q.p1[k]);
+        return [mozInnerScreenX + at('x'), mozInnerScreenY + at('y')]""", sandbox="system"))
+    assert final(browser.desktop.probe(round(x), round(y)))
+    assert browser.desktop._page(lambda mn: mn.script("return location.pathname")) == "/"
+
+
+def test_a_password_box_in_a_frame_takes_no_typing(browser):
+    browser.open("<iframe src='OTHER/in' style='width:400px;height:200px'></iframe>", **{"in": WIDGET})
+    d = browser.desktop
+    d.marionette().call("WebDriver:SwitchToFrame", {"id": 0})
+    browser.run("document.querySelector('input').focus()")
+    d.marionette().call("WebDriver:SwitchToFrame", {})
+    focus = d.focus()
+    assert focus["kind"] == "iframe" and focus["inner"]["type"] == "password"
+    assert guard.judge_type("hunter2", focus).owner == "signin"
 
 
 # what Return sends
