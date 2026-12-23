@@ -279,6 +279,64 @@ def test_bookings_read_the_facts_and_the_newest_mail_wins(store):
     assert [s["place"] for s in stays] == ["Hotel Sakura"]
 
 
+def moved(booking, day, **more):
+    """The same booking on another day of December."""
+    return {**booking, **{k: f"2026-12-{day}{booking[k][10:]}" for k in ("departs", "arrives") if k in booking}, **more}
+
+
+def days(store, now=datetime(2026, 12, 20)):
+    return [f["departs"][8:10] for f in travel.bookings(store.root, now)[0]]
+
+
+def test_a_flight_moved_to_another_day_is_only_on_the_new_one(store):
+    london = {**OUT, "to": "London", "to_tz": "Europe/London"}
+    mail_with(store, date(2026, 12, 1), [london])
+    mail_with(store, date(2026, 12, 10), [moved(london, 28, booking_ref="abc 123", to="London (LHR)")])
+    sent = []
+    for day in (23, 24, 25):
+        for hour in (7, 8, 12, 18):
+            assert travel.tick(store, datetime(2026, 12, day, hour, 30), lambda t: sent.append(t) or True) == []
+    assert sent == [] and not travel.away(store.root, datetime(2026, 12, 25))
+    assert travel.tick(store, datetime(2026, 12, 27, 7, 30), lambda t: sent.append(t) or True) == ["check-in FR1234"]
+    assert travel.tick(store, datetime(2026, 12, 28, 12, 0), lambda t: sent.append(t) or True) == ["landed FR1234"]
+
+
+@pytest.mark.parametrize("later", [
+    {"booking_ref": "OTHER1"}, {"booking_ref": ""}, {"flight": "FR 99"}, {"from": "Rome", "to": "Paris",
+                                                                         "from_tz": "Europe/Rome", "to_tz": "Europe/Paris"},
+    {"from": "MLA", "to": "BRI"}])
+def test_another_flight_on_another_day_leaves_the_first(store, later):
+    mail_with(store, date(2026, 12, 1), [{**OUT, "from": "MLA", "to": "FCO"}])
+    mail_with(store, date(2026, 12, 10), [moved(OUT, 28, **later)])
+    assert days(store) == ["24", "28"]
+
+
+def test_the_same_flight_twice_on_one_booking_stays_twice(store):
+    mail_with(store, date(2026, 12, 1), [OUT, moved(OUT, 28)])
+    mail_with(store, date(2026, 12, 2), [OUT])  # about the first of the two only
+    assert days(store) == ["24", "28"]
+    mail_with(store, date(2026, 12, 3), [OUT, moved(OUT, 29)])
+    assert days(store) == ["24", "29"]
+    mail_with(store, date(2026, 12, 4), [moved(OUT, 30)])  # which of the two moved isn't said
+    assert days(store) == ["24", "29", "30"]
+
+
+def test_a_flight_that_was_flown_isnt_moved_by_a_later_one(store):
+    mail_with(store, date(2026, 12, 1), [moved(OUT, 10)])
+    mail_with(store, date(2026, 12, 15), [moved(OUT, 28)])
+    assert days(store) == ["10", "28"]
+    mail_with(store, date(2026, 12, 28), [moved(OUT, 29)], time="11:00:00")  # missed this morning
+    assert days(store, datetime(2026, 12, 28, 12)) == ["10", "29"]
+
+
+def test_a_stay_moved_to_other_days_is_only_on_the_new_ones(store):
+    mail_with(store, date(2026, 12, 1), [STAY])
+    mail_with(store, date(2026, 12, 5), [{**STAY, "from": "2026-12-29", "to": "2027-01-05"}])
+    mail_with(store, date(2026, 12, 6), [{**STAY, "place": "Hostel Sakura", "from": "2027-01-05", "to": "2027-01-06"}])
+    _, stays = travel.bookings(store.root, datetime(2026, 12, 20))
+    assert [(s["place"], s["from"]) for s in stays] == [("Hotel Sakura", "2026-12-29"), ("Hostel Sakura", "2027-01-05")]
+
+
 def test_check_in_is_sent_a_day_before_departure_once(store):
     mail_with(store, date(2026, 12, 1), [OUT])
     sent = []

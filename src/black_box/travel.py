@@ -348,7 +348,7 @@ def _write(path: Path, data) -> None:
 
 def bookings(root: Path, now: datetime, days: int = FACTS_DAYS) -> tuple[list[dict], list[dict]]:
     """(flights, stays) from the facts on mail records of the last `days` days. A booking mailed more than once (the
-    confirmation, a change, the check-in mail) counts once: the newest mail about it wins."""
+    confirmation, a change, the check-in mail) counts once: the newest mail about it wins, also when it has another day."""
     flights: dict[tuple, dict] = {}
     stays: dict[tuple, dict] = {}
     for back in range(days, -1, -1):
@@ -369,15 +369,52 @@ def bookings(root: Path, now: datetime, days: int = FACTS_DAYS) -> tuple[list[di
             if isinstance(row, dict) and isinstance(row.get("facts"), list):
                 rows.append(row)
         for row in sorted(rows, key=lambda r: str(r.get("time"))):
-            for fact in row["facts"]:
-                if not isinstance(fact, dict):
-                    continue
-                if fact.get("kind") == "flight" and (flight := _flight(fact)):
-                    flights[(flight["flight"], flight["departs"][:10])] = flight
-                elif fact.get("kind") == "stay" and (stay := _stay(fact)):
-                    stays[(stay["place"].casefold(), stay["from"])] = stay
+            facts = [f for f in row["facts"] if isinstance(f, dict)]
+            new = {(f["flight"], f["departs"][:10]): f for f in map(
+                _flight, (f for f in facts if f.get("kind") == "flight")) if f}
+            _drop_moved(flights, new, day)
+            flights |= new
+            new = {(s["place"].casefold(), s["from"]): s for s in map(
+                _stay, (f for f in facts if f.get("kind") == "stay")) if s}
+            _drop_moved(stays, new, day)
+            stays |= new
     return (sorted(flights.values(), key=lambda f: f["departs_at"]),
             sorted(stays.values(), key=lambda s: s["from"]))
+
+
+def _drop_moved(known: dict[tuple, dict], new: dict[tuple, dict], mailed: date) -> None:
+    """Takes out the bookings that a newer mail has moved to another day. Both are {(flight number or place, day): booking}.
+    A mail that names a day known already (the check-in mail for the first of two) moves nothing by that, what was over
+    when it came stays, and when it isn't clear which one moved all of them do."""
+    def alike(a: tuple, b: tuple) -> bool:
+        x, y = (known | new)[a], (known | new)[b]
+        return a[0] == b[0] and bool(_ref(x)) and _ref(x) == _ref(y) and _same_route(x, y)
+
+    over = (mailed - timedelta(days=1)).isoformat()  # a flight missed today may still be moved
+    for key in [k for k in new if k not in known]:
+        fresh = [k for k in new if k not in known and alike(k, key)]
+        gone = [k for k in known if k not in new and alike(k, key)
+                and (known[k].get("departs") or known[k].get("to") or k[1])[:10] >= over]
+        if len(gone) <= len(fresh):
+            for k in gone:
+                del known[k]
+
+
+def _ref(booking: dict) -> str:
+    return re.sub(r"\W", "", booking["booking_ref"]).upper()
+
+
+def _same_route(a: dict, b: dict) -> bool:
+    """Whether two flights go from and to the same places, however these are written: "LHR", "London (LHR)". Always so for
+    stays. One number can be two flights in a row."""
+    for end in ("from", "to") if "flight" in a else ():
+        if a[f"{end}_tz"] and b[f"{end}_tz"] and a[f"{end}_tz"] != b[f"{end}_tz"]:
+            return False
+        x, y = (set(re.findall(r"\w+", f[end].casefold())) for f in (a, b))
+        codes = [bool(re.fullmatch(r"[A-Z]{3}", f[end])) for f in (a, b)]
+        if x and y and not x & y and codes[0] == codes[1]:
+            return False
+    return True
 
 
 def _flight(fact: dict) -> dict | None:

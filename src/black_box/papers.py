@@ -126,6 +126,21 @@ def _facts(root: Path, now: datetime, days: list[date]) -> list[tuple[dict, dict
     return sorted(out, key=lambda rf: str(rf[0].get("time")))
 
 
+def _still_so(root: Path, facts: list[tuple[dict, dict]], now: datetime) -> list[tuple[dict, dict]]:
+    """Without the flights and stays that a later email moved to another day."""
+    if not any(f["kind"] != "event" for _, f in facts):
+        return facts
+    flights, stays = travel.bookings(root, now)
+    known = {travel._flight_key(f) for f in flights} | {(s["place"].casefold(), s["from"]) for s in stays}
+
+    def there(fact: dict) -> bool:
+        if fact["kind"] == "flight":
+            return (f := travel._flight(fact)) is not None and travel._flight_key(f) in known
+        return (s := travel._stay(fact)) is not None and (s["place"].casefold(), s["from"]) in known
+
+    return [(r, f) for r, f in facts if f["kind"] == "event" or there(f)]
+
+
 def _unsafe(r: dict) -> bool:
     return bool(r.get("forged")) or mailreceipts._junk(r.get("labels") or [])
 
@@ -189,7 +204,7 @@ def due(store: Store, now: datetime) -> list[Paper]:
     """What is needed now, or in the next minutes, with the emails about it."""
     owner = travel.owner_zone(store.root, now)
     today = travel.local(now, owner).date()
-    facts = _facts(store.root, now, [today + timedelta(days=n) for n in (-1, 0, 1, 2)])
+    facts = _still_so(store.root, _facts(store.root, now, [today + timedelta(days=n) for n in (-1, 0, 1, 2)]), now)
     out = [*_flights(facts, now, owner), *_stays(facts, now, owner, today), *_shows(store, facts, now, owner)]
     return [p for p in out if p.at - p.early <= now < p.until]
 

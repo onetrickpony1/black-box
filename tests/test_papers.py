@@ -242,6 +242,17 @@ def test_a_stay_at_two_or_on_landing(desk):
     assert desk.files[0][1] == "🏨 Example Inn, from today. Booking HX55. Your booking."
 
 
+def test_nothing_on_the_old_day_of_a_flight_or_stay_that_was_moved(desk):
+    old = pdf("Example Inn\nBooking HX55\nArrival Saturday 6 February 2027")
+    desk.email([STAY, FLIGHT], ("booking.pdf", old), subject="Your booking")
+    assert [p.key for p in papers.due(desk.store, at(14))] == ["example inn 2027-02-06"]
+    desk.email([{**STAY, "from": "2027-02-08", "to": "2027-02-11"},
+                {**FLIGHT, "departs": "2027-02-08T11:00", "arrives": "2027-02-08T12:30"}],
+               at=datetime(2027, 1, 9, 10), subject="Your booking was changed")
+    assert desk.day(at(4), at(23)) == []
+    assert [p.key for p in papers.due(desk.store, at(14, day=8))] == ["example inn 2027-02-08"]
+
+
 def test_a_stay_waits_for_a_later_landing(desk):
     text = "Example Inn\nBooking confirmation HX55\nCheck-in 6 February 2027"
     desk.email([STAY], ("booking.pdf", pdf(text)), subject="Your stay", name="Example Inn")

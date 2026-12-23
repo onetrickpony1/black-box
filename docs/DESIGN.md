@@ -918,7 +918,8 @@ demand.
   has passed there, in which case it goes out once as it was and the next follows. Reminders from before travel
   mode have no `tz` and stay on the computer's clock.
 - Trips come from the `facts` the mail sorter adds to mail records (flights and stays). `travel.py` only reads them
-  (the newest mail about a booking wins): a check-in message 24 hours before departure or when check-in opens, the
+  (the newest mail about a booking wins; one with the same reference, flight number and route on another day has moved
+  it): a check-in message 24 hours before departure or when check-in opens, the
   flights and stays in the brief on a travel day, and on landing in another zone the location moves there and the
   owner is asked "Landed in Rome?". A landing found more than 12 hours late moves nothing, and each flight moves
   the owner once, so a correction with `set_location` sticks.
