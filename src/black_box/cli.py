@@ -180,6 +180,9 @@ def _main(argv: list[str] | None) -> int:
     wai.add_argument("--reminder", default="", help="the id of the reminder to hand the goods in: the days begin once it "
                                                     "is done")
     args = parser.parse_args(argv)
+    if os.name == "nt":  # `forget` would leave things behind there, and say that it hadn't
+        print("black-box doesn't run on Windows yet. It does in WSL, with Claude Code and wrong-number in there too.", file=sys.stderr)
+        return 1
     if not args.command:
         parser.print_help()
         return 2

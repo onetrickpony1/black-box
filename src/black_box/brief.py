@@ -124,8 +124,9 @@ def morning(store: Store, schedule: Schedule, now: datetime, mail: str = "", wai
 
     # the first line: a journey, then the day, then what is pressing
     first = [i for i in (*trip, *day) if i.short][:FIRST_LINE]
+    paper_name = lambda c: _brief(re.sub(r", \d\d:\d\d$", "", c.what))
     pressing = early[:1] + [i for i in unpaid if i.short] + [
-        Item("", short=f"{_brief(re.sub(r', \d\d:\d\d$', '', c.what))} {_in(c.when, today)}") for c in soon if (c.when - today).days <= 2] + [
+        Item("", short=f"{paper_name(c)} {_in(c.when, today)}") for c in soon if (c.when - today).days <= 2] + [
         i for i in arriving if "arriving today" in i.short]
     first = [*first[:FIRST_LINE - 1 if pressing else FIRST_LINE], *pressing][:FIRST_LINE]
     if important := mail.count("❗"):

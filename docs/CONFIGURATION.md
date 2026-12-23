@@ -1,6 +1,6 @@
 # Settings
 
-They are in `~/.config/black-box/config.toml` (`%APPDATA%\black-box` on Windows). None is needed to start. A setting of the
+They are in `~/.config/black-box/config.toml`. None is needed to start. A setting of the
 wrong kind is left out, and `black-box doctor` names it.
 
 | Setting | Default | What it does |

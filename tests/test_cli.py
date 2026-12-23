@@ -122,3 +122,11 @@ def test_an_empty_passphrase_file_stops_the_backup(box, tmp_path):
     target.mkdir()
     said = backup.backup(box, Config(backup_dir=str(target)))
     assert "backup-passphrase is empty" in said and list(target.iterdir()) == []
+
+
+def test_on_windows_it_refuses(box, monkeypatch, capsys):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(cli, "os", SimpleNamespace(name="nt"))
+    assert cli.main(["--data", str(box.root), "forget", "10", "minutes"]) == 1
+    assert "doesn't run on Windows yet" in capsys.readouterr().err

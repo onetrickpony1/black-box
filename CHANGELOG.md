@@ -417,6 +417,8 @@
   timer.
 
 ### Fixes
+- **It starts on Python 3.11 again.** Two lines only worked from 3.12.
+- **On Windows it says that it doesn't run there yet.** It started before, but `forget` left things behind.
 - Turning a job off worked but reported an error, so the chat said it hadn't. Turning the check-in off now takes its
   evening nudge with it.
 - "When I get back" is after the flight home has landed, not when it leaves.

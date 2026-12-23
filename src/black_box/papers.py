@@ -362,7 +362,7 @@ def _filed(store: Store, p: Paper) -> list[Found]:
             fields, body = read_front_matter(note.read_text(encoding="utf-8", errors="replace"))
         except OSError:
             continue
-        words = f"{fields.get('title') or ''}\n{re.sub(r'!?\[\[.*?\]\]', '', body)}"
+        words = f"{fields.get('title') or ''}\n" + re.sub(r"!?\[\[.*?\]\]", "", body)
         day = dated(p.day, words) or p.day.isoformat() in (str(fields.get("due"))[:10], str(fields.get("expires"))[:10])
         right = bool(PASS.search(words)) is (p.kind == "pass") and not NOT_IT.search(words)
         if not (day and right and _named(p, words)) or fields.get("kind") == "doc/bills":

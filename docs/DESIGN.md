@@ -1051,7 +1051,8 @@ AGENTS.md         project rules
 ```
 
 - Settings are in `~/.config/black-box/config.toml`. The data folder defaults to `~/BlackBox`.
-- Linux comes first. Each sense finds its source's Windows path too where that is cheap. macOS is best-effort.
+- Linux comes first and macOS is best-effort. Windows isn't supported yet: file locks, Git's paths and line endings differ
+  there, and `forget` left things behind, so `black-box` refuses to start.
 
 ## Later
 

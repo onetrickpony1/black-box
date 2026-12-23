@@ -56,19 +56,16 @@ wrong-number, and black-box needs a newer one than its last release (0.3.0), so 
 uv tool install --force --python 3.12 "wrong-number[voice] @ git+https://github.com/onetrickpony1/wrong-number"
 ```
 
-**Windows** (filing and search only: the timers, the journal's watchers and errands need Linux)
-
-```
-powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/onetrickpony1/black-box/main/install.ps1 | iex"
-```
-
-**Linux / macOS** (macOS is untested, and has no timers or errands)
+**Linux / macOS** (on macOS, filing and search only: the timers, the journal's watchers and errands need Linux)
 
 ```
 curl -LsSf https://raw.githubusercontent.com/onetrickpony1/black-box/main/install.sh | sh
 ```
 
-There is no release yet, so both install the newest `main`. Run the same line again to update.
+There is no release yet, so this installs the newest `main`. Run the same line again to update.
+
+**Windows** isn't supported yet: black-box refuses to start there. Linux in WSL should do (untested), with Claude Code and
+wrong-number installed in there too.
 
 ## Quick start
 
