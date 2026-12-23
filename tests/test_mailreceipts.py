@@ -129,6 +129,41 @@ def test_the_same_order_with_a_larger_amount_is_for_the_owner_to_look_at(world):
     assert [r["state"] for r in back(world)] == ["filed", "check"] and total(world) == 20
 
 
+@pytest.mark.parametrize("rest", [80, 100, 120])
+def test_a_deposit_and_the_rest_of_one_booking_are_never_dropped_as_one(world, rest):
+    box = world.boxes[OWNER]
+    box.add(email_of("Example Inn <a@inn.example>", "Invoice", "One: 100.00"), when=NOW - timedelta(days=30))
+    box.add(email_of("Example Inn <a@inn.example>", "Invoice", f"Two: {rest}.00"))
+    world.says.update({"One": paid("Example Inn", 100, order="BK-4471", invoice="INV-0001", date="2026-11-20"),
+                       "Two": paid("Example Inn", rest, order="BK-4471", invoice="INV-0002", date="2026-12-20")})
+    rows = back(world)
+    assert [r["state"] for r in rows] == ["filed", "check"] and total(world) == 100
+    assert "same order as one filed (Example Inn, 2026-11-20), which says EUR 100.00" in rows[1]["why"]
+    mailreceipts.file_anyway(world.store, rows[1]["key"], connect=world.connect, now=NOW)  # "yes, a separate one"
+    assert total(world) == 100 + rest
+    box.add(email_of("Example Inn <a@inn.example>", "Invoice", "One again: 100.00"))
+    assert [r["state"] for r in back(world)] == ["same"]
+
+
+def test_an_order_for_the_whole_sum_covers_the_invoices_that_follow(world):
+    box = world.boxes[OWNER]
+    for days, name in ((30, "Order"), (20, "One"), (1, "Two")):
+        box.add(email_of("Example Inn <a@inn.example>", "Invoice", f"{name}: 180.00 100.00 80.00"), when=NOW - timedelta(days=days))
+    world.says.update({"Order": paid("Example Inn", 180, order="BK-4471"),
+                       "One": paid("Example Inn", 100, order="BK-4471", invoice="INV-0001"),
+                       "Two": paid("Example Inn", 80, order="BK-4471", invoice="INV-0002")})
+    assert [r["state"] for r in back(world)] == ["filed", "same", "same"] and total(world) == 180
+
+
+def test_an_invoice_and_its_receipt_of_the_same_day_are_one(world):
+    box = world.boxes[OWNER]
+    box.add(email_of("Shop <a@shop.example>", "Invoice", "One: 50.00"))
+    box.add(email_of("Shop <a@shop.example>", "Receipt", "Two: 50.00"))
+    world.says.update({"One": paid("Shop", 50, order="ORD-77", invoice="INV-5"),
+                       "Two": paid("Shop", 50, order="ORD-77", invoice="REC-90")})
+    assert [r["state"] for r in back(world)] == ["filed", "same"] and total(world) == 50
+
+
 def test_two_purchases_with_numbers_of_their_own_both_count(world):
     box = world.boxes[OWNER]
     box.add(email_of("Bolt <a@bolt.example>", "Your trip", "One: 7.50"))

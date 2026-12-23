@@ -385,7 +385,8 @@ records it hasn't looked at, and `black-box mail receipts --since DAY` goes back
   sender whose address is `forged` (see Mail) is refused. An amount that isn't clear isn't filed: state `check`.
 - **Once each** (`same_purchase`). The same order or invoice number is one purchase; so is the same amount at the same
   shop within 5 days unless both have numbers that differ, and the same amount from a payment company within 2 days. The
-  same order with a larger amount is a `check`. An invoice's PDF that comes after its order is put beside it. Photos
+  same order with a larger amount is a `check`, and so is one with another invoice number (a deposit, then the rest), unless
+  it is the same sum within 2 days. An invoice's PDF that comes after its order is put beside it. Photos
   count too, both ways: `file_receipt` refuses one that looks like a receipt filed before, from the mail or from another
   photo of the same day, until the owner says it is a different one (`again`). The same day and amount under two names is
   asked about as well, and an email like that is a `check`.

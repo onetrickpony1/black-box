@@ -322,14 +322,14 @@ def judge(e: Email, said: dict, known: list[dict]) -> dict:
     except (TypeError, ValueError):
         pass
     row["pdf"] = _which_pdf(e, said.get("attachment"), total)
-    for other in reversed(known):
-        verdict = same_purchase(row, other)
-        if verdict:
-            name = f"{other.get('merchant')}, {other.get('date')}"
-            return {**row, "state": "same", "why": f"the same purchase as {name}", "file": other.get("file", "")} \
-                if verdict == "same" else {
-                    **row, "state": "check", "file": other.get("file", ""),
-                    "why": f"same order as one filed ({name}), which says {_money(other)}"}
+    alike = [(other, verdict) for other in reversed(known) if (verdict := same_purchase(row, other))]
+    if alike:
+        other, verdict = next((a for a in alike if a[1] == "same"), alike[0])  # one of an order's invoices, sent again
+        name = f"{other.get('merchant')}, {other.get('date')}"
+        return {**row, "state": "same", "why": f"the same purchase as {name}", "file": other.get("file", "")} \
+            if verdict == "same" else {
+                **row, "state": "check", "file": other.get("file", ""),
+                "why": f"same order as one filed ({name}), which says {_money(other)}"}
     photo = next((o for o in reversed(known) if "key" not in o and _same_sum(row, o)), None)
     if photo:
         return {**row, "state": "check", "file": photo.get("file", ""),
@@ -371,8 +371,8 @@ def _ref(row: dict, name: str) -> str:
 
 
 def same_purchase(new: dict, old: dict) -> str:
-    """"same" when both are one purchase, "differs" when they are one order with a larger amount now, "" when they
-    are two. A purchase and its refund are two."""
+    """"same" when both are one purchase, "differs" when they are one order with a larger amount now or with an invoice
+    each, "" when they are two. A purchase and its refund are two."""
     try:
         a, b = float(new["total"]), float(old["total"])
         apart = abs((date.fromisoformat(str(new["date"])) - date.fromisoformat(str(old["date"]))).days)
@@ -386,6 +386,8 @@ def same_purchase(new: dict, old: dict) -> str:
         if _ref(new, ref) and _ref(new, ref) == _ref(old, ref) and (alike or equal):
             if ref == "order" and a < 0 and not equal:
                 return ""  # one order can be refunded in parts
+            if ref == "order" and _ref(new, "invoice") and _ref(old, "invoice") and not (equal and apart <= VIA_DAYS):
+                return "differs"  # each has an invoice of its own: a deposit and the rest, or one bill put right
             return "same" if abs(a) <= abs(b) + 0.005 else "differs"
     if not equal:
         return ""
