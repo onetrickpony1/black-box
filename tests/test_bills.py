@@ -148,6 +148,54 @@ def test_an_email_or_a_receipt_shows_it_was_paid(world, tmp_path):
     assert world.check(NOW + timedelta(days=3)) == ["✅ Paid: Nordtel (mobile), EUR 12.00."]
 
 
+def paid(amount=48.75, **kw):
+    return {**unpaid(amount, **kw), "kind": "paid"}
+
+
+def test_a_part_payment_leaves_the_rest_unpaid(world):
+    world.email("Payment reminder", "Invoice F-1001 EUR 300.00", answer=unpaid(300, refs=["F-1001"]))
+    world.check()
+    day = NOW + timedelta(days=1)
+    world.email("Payment received", "EUR 50.00 on invoice F-1001", at=day, answer=paid(50, refs=["F-1001"]))
+    assert world.check(day) == ["💸 Part paid: Nordtel (internet), EUR 50.00. EUR 250.00 is still unpaid."]
+    assert bills.brief_lines(world.store, day.date()) == ["💸 Nordtel (internet), EUR 250.00"]
+    [bill] = bills.listed(world.store)
+    assert bill["amount"] == 250 and bill["paid_of_it_before"] == "EUR 50.00 on 2026-12-15"
+    world.email("Betaling ontvangen", "EUR 50,00 F-1001", at=day + timedelta(hours=3), answer=paid(50, refs=["F-1001"]))
+    assert world.check(day + timedelta(hours=3)) == [] and bills.listed(world.store)[0]["amount"] == 250  # the same payment
+    later = NOW + timedelta(days=9)
+    world.email("Thank you for your payment", "EUR 250.00 F-1001", at=later, answer=paid(250, refs=["F-1001"]))
+    assert world.check(later) == ["✅ Paid: Nordtel (internet), EUR 250.00."] and bills.listed(world.store) == []
+
+
+@pytest.mark.parametrize("amount, text", [(300, "EUR 300.00"), (312.5, "EUR 312.50"), (None, "")])  # with costs, or not said
+def test_a_whole_payment_closes_the_bill(world, amount, text):
+    world.email("Payment reminder", "Invoice F-1001 EUR 300.00", answer=unpaid(300, refs=["F-1001"]))
+    world.check()
+    day = NOW + timedelta(days=1)
+    world.email("Payment received", f"F-1001 {text}", at=day, answer=paid(amount, refs=["F-1001"]))
+    assert world.check(day) == ["✅ Paid: Nordtel (internet), EUR 300.00."]
+
+
+def test_the_next_reminder_says_what_is_left_after_a_part(world):
+    world.email("Payment reminder", "Invoice F-1001 EUR 300.00", answer=unpaid(300, refs=["F-1001"]))
+    for n, (subject, answer) in enumerate([("Payment received", paid(50, refs=["F-1001"])),
+                                           ("Second reminder: invoice", unpaid(262.5, refs=["F-1001"]))], 1):
+        world.email(subject, "F-1001 EUR 50.00 EUR 262.50", at=NOW + timedelta(days=n), answer=answer)
+    world.check(NOW + timedelta(days=2))
+    assert [(b["amount"], b["reminders"]) for b in bills.listed(world.store)] == [(262.5, 2)]
+
+
+def test_a_payment_that_can_be_for_more_than_one_bill_closes_none(world):
+    world.email("Unpaid invoice", "EUR 48.75", answer=unpaid())
+    world.email("Unpaid invoice 2", "EUR 60.00", at=NOW + timedelta(minutes=1), answer=unpaid(60))
+    world.check()
+    day = NOW + timedelta(days=1)
+    world.email("Thanks for your payment", "We got it", at=day, answer=paid(None))
+    world.email("Payment received", "USD 60.00", at=day, answer=paid(60, currency="USD"))
+    assert world.check(day) == [] and len(bills.listed(world.store)) == 2
+
+
 def test_the_owners_word_settles_it_for_good(world):
     world.email("Unpaid invoice", "EUR 48.75", answer=unpaid())
     world.check()

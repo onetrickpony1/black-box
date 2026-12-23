@@ -36,6 +36,7 @@ AGAIN = timedelta(days=7)  # with no news, the brief repeats an unpaid bill this
 CLOSE = 2  # days before its last day that a bill is said again
 AS_MAIL = "mail:"  # in front of the key of an email that was told about as mail
 FOUND = "found:"  # in front of the key of a pressing bill found in older mail
+PART = "part:"  # in front of the time of a payment that was less than the bill
 
 UNPAID = re.compile(
     r"(?i)\b(?:unpaid|overdue|past due|outstanding (?:invoice|balance|payment|amount|bill)|unsuccessful|"
@@ -202,10 +203,15 @@ def _merge(state: dict, e, new: dict, record: dict, known: bool, quiet: bool, to
     # what an email says can only be about a bill it came after
     mine = [b for b in state["bills"] if b["state"] == "open" and b["first"] <= at and _same(b, new, at)]
     if new["kind"] in ("paid", "ended"):
-        for bill in mine if new["kind"] == "ended" else mine[-1:]:
-            if bill["last"] <= at:
-                # one they never heard was unpaid (settled within minutes, say) isn't news now it is paid
-                _close(bill, new["kind"], f"an email from {e.sender}", at, quiet or not _heard(bill, at))
+        mine = [b for b in mine if b["last"] <= at]
+        for bill in mine if new["kind"] == "ended" else _paid_one(mine, new):
+            part = new["kind"] == "paid" and _less(new, bill)
+            # one they never heard was unpaid (settled within minutes, say) isn't news now it is paid
+            hush = quiet or not _heard(bill, at)
+            if part:
+                _part_paid(bill, new, at, hush)
+            else:
+                _close(bill, new["kind"], f"an email from {e.sender}", at, hush)
         return
     if not mine:
         settled = next((b for b in reversed(state["bills"]) if b["state"] not in ("open", "old")
@@ -244,6 +250,38 @@ def _merge(state: dict, e, new: dict, record: dict, known: bool, quiet: bool, to
         bill["tell"] = {e.key: ""}  # only the newest word on it is worth a message
     elif AS_MAIL + e.key not in bill["told"]:
         bill["told"].append(AS_MAIL + e.key)
+
+
+def _paid_one(mine: list[dict], new: dict) -> list[dict]:
+    """The bill that a payment an email tells of is for, in a list; none when it can't be told, as then all stay open."""
+    fits = [b for b in mine if set(b["refs"]) & set(new["refs"])] or mine
+    if new["amount"] is None:
+        fits = fits if len({(b["amount"], b["currency"]) for b in fits}) == 1 else []
+    else:  # another currency is never turned into the bill's
+        fits = [b for b in fits if b["amount"] is None or b["currency"] == new["currency"]]
+        fits = [b for b in fits if b["amount"] is not None and abs(b["amount"] - new["amount"]) < 0.005] or fits
+    return sorted(fits, key=lambda b: b["first"])[:1]
+
+
+def _less(new: dict, bill: dict) -> bool:
+    return None not in (new["amount"], bill["amount"]) and new["amount"] < bill["amount"] - 0.005
+
+
+def _part_paid(bill: dict, new: dict, at: str, quiet: bool) -> None:
+    """The rest is still owed. The same amount again within days, with no reminder in between, is a second email about one
+    payment, as with receipts: owing too much is put right by their next email, too little by nobody."""
+    parts = bill.setdefault("parts", [])
+    if any(abs(p["amount"] - new["amount"]) < 0.005 and p["at"] >= bill["last"]
+           and _days(p["at"], at) <= mailreceipts.SAME_DAYS for p in parts):
+        return
+    parts.append({"at": at, "amount": new["amount"], "currency": new["currency"]})
+    bill["amount"] = round(bill["amount"] - new["amount"], 2)
+    if not quiet and not bill["tell"]:
+        bill["tell"] = {PART + at: ""}
+
+
+def _days(a: str, b: str) -> int:
+    return abs((date.fromisoformat(a[:10]) - date.fromisoformat(b[:10])).days)
 
 
 def _heard(bill: dict, at: str) -> bool:
@@ -416,7 +454,7 @@ def _tell(store: Store, now: datetime, send: Callable[[str], bool]) -> list[str]
         if k.startswith(FOUND):
             continue
         if now - datetime.fromisoformat(since) <= TELL_FOR:
-            text = message(bill, here.date())
+            text = part_message(bill) if k.startswith(PART) else message(bill, here.date())
             if not send(text):
                 break  # wrong-number is down: the rest at the next check
             sent.append(text)
@@ -463,6 +501,12 @@ def message(bill: dict, today: date) -> str:
     if bill["last_warning"]:
         text += " They call it the last warning."
     return text + " Tell me when it's paid, or if it isn't yours."
+
+
+def part_message(bill: dict) -> str:
+    paid = bill["parts"][-1]
+    return f"💸 Part paid: {_name(bill)}, {_money(paid['amount'], paid['currency'])}. " \
+           f"{_money(bill['amount'], bill['currency'])} is still unpaid."
 
 
 def found_message(found: list[dict], today: date) -> str:
@@ -571,7 +615,8 @@ def listed(store: Store, everything: bool = False) -> list[dict]:
         if b["state"] != "open" and not everything:
             continue
         row = {"id": b["id"], "company": b["company"], "what": b["what"], "amount": b["amount"],
-               "currency": b["currency"], "state": {"open": "unpaid", "old": "dropped"}.get(b["state"], b["state"]),
+               "currency": b["currency"], "paid_of_it_before": ", ".join(
+                   f"{_money(p['amount'], p['currency'])} on {p['at'][:10]}" for p in b.get("parts") or []), "state": {"open": "unpaid", "old": "dropped"}.get(b["state"], b["state"]),
                "because": b["by"], "due": b["due"], "they_try_again": b["retry"], "collected_by": b["via"],
                "last_warning": b["last_warning"], "references": b["refs"], "first_email": b["first"][:10],
                "last_email": b["last"][:10], "reminders": b["reminders"], "sender_new_to_the_owner": not b["known"]}

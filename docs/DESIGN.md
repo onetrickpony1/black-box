@@ -519,10 +519,12 @@ and is left out only when all of them are someone else's.
 invoice number counts only when it is printed in the email. Emails about one bill are joined by a number in common, else
 by company and amount. It leaves the list when an email says it was paid or is over, a receipt for that amount from that
 company is filed, the company said it would try the direct debit again and then stayed silent for ten days, nobody has
-written for two months, or the owner says so (`mark_bill`). Important mail was told already as mail; other bills get one
-message each, with a warning when the sender never wrote before: nobody at that domain, or, at Gmail and other domains many
-people share, not that address. `black-box mail bills --since DAY` goes back
-through the mail black-box has, quietly, as is mail that was read over 3 days late, except that bills that press (a last warning, a debt collector, a date passed)
+written for two months, or the owner says so (`mark_bill`). A payment of less than the bill leaves the rest on the list, and
+says so. When a payment can be for bills of different amounts, or is in another currency, all stay. Important mail was told
+already as mail; other bills get one message each, with a warning when the sender never wrote before: nobody at that domain,
+or, at Gmail and other domains many people share, not that address. `black-box mail bills --since DAY` goes back through the
+mail black-box has, quietly, as is mail that was read over 3 days late, except that bills that press (a last warning, a debt
+collector, a date passed)
 are told at once, in one message. `black-box mail bills --told` marks all of them as told, for bills the owner heard about
 some other way.
 
