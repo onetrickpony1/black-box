@@ -196,6 +196,113 @@ def test_a_payment_that_can_be_for_more_than_one_bill_closes_none(world):
     assert world.check(day) == [] and len(bills.listed(world.store)) == 2
 
 
+def two_months(world):
+    """Two unpaid months of one contract, EUR 29.99 each."""
+    for n, number in enumerate(("F-1001", "F-1002")):
+        world.email(f"Payment reminder {n}", f"{number} EUR 29.99", at=NOW + timedelta(minutes=n),
+                    answer=unpaid(29.99, refs=[number]))
+    assert len(world.check(NOW + timedelta(minutes=5))) == 2
+
+
+def slip(world, day, note="", total=29.99):
+    return world.store.file_receipt("", "Nordtel", f"2026-12-{day}", total, "EUR", "home", None, "", note).path
+
+
+def left(world):
+    return [b.get("references", ["none"])[0] for b in reversed(bills.listed(world.store))]
+
+
+@pytest.mark.parametrize("note, still", [("", "F-1002"), ("Internet. Invoice F-1002.", "F-1001"), ("Receipt RB551204.", "F-1002")])
+def test_one_receipt_pays_one_bill_and_the_next_one_the_other(world, note, still):
+    two_months(world)
+    slip(world, 15, note)
+    assert world.check(NOW + timedelta(days=1)) == ["✅ Paid: Nordtel (internet), EUR 29.99."]
+    assert left(world) == [still]
+    assert world.check(NOW + timedelta(days=2)) == []
+    slip(world, 16)
+    assert world.check(NOW + timedelta(days=2)) == ["✅ Paid: Nordtel (internet), EUR 29.99."] and left(world) == []
+
+
+def test_two_receipts_at_once_pay_the_bills_they_name(world):
+    two_months(world)
+    slip(world, 15)
+    slip(world, 16, "Invoice F-1001.")
+    assert len(world.check(NOW + timedelta(days=2))) == 2 and left(world) == []
+
+
+def test_a_receipt_with_another_invoices_number_pays_neither(world):
+    two_months(world)
+    slip(world, 20, "Internet, December. Invoice F-1003.")
+    assert world.check(NOW + timedelta(days=6)) == [] and left(world) == ["F-1001", "F-1002"]
+
+
+@pytest.mark.parametrize("receipt_first", [True, False])
+def test_an_email_and_the_receipt_of_one_payment_close_one_bill(world, receipt_first):
+    two_months(world)
+    day = NOW + timedelta(days=1)
+    for step in (receipt_first, not receipt_first):
+        if step:
+            slip(world, 15)
+        else:
+            world.email("Payment received", "EUR 29.99", at=day, answer=paid(29.99))
+        world.check(day)
+        assert len(left(world)) == 1
+        day += timedelta(hours=1)
+
+
+def test_the_owners_word_takes_its_receipt_and_email_too(world):
+    two_months(world)
+    bills.mark(world.store, "Nordtel", "paid", NOW + timedelta(hours=1), amount=29.99)
+    slip(world, 15)
+    world.email("Payment received", "EUR 29.99", at=NOW + timedelta(days=1), answer=paid(29.99))
+    assert world.check(NOW + timedelta(days=1)) == [] and left(world) == ["F-1002"]
+
+
+def test_the_receipt_of_a_part_payment_doesnt_pay_the_rest(world):
+    world.email("Payment reminder", "F-1001 EUR 100.00", answer=unpaid(100, refs=["F-1001"]))
+    world.check()
+    world.email("Payment received", "F-1001 EUR 50.00", at=NOW + timedelta(days=1), answer=paid(50, refs=["F-1001"]))
+    slip(world, 15, total=50.0)
+    for days in (1, 2):
+        world.check(NOW + timedelta(days=days))
+        assert [b["amount"] for b in bills.listed(world.store)] == [50]
+    slip(world, 17, total=50.0)
+    assert world.check(NOW + timedelta(days=3)) == ["✅ Paid: Nordtel (internet), EUR 50.00."]
+
+
+def test_a_receipt_filed_again_pays_no_second_bill(world):
+    two_months(world)
+    first = slip(world, 15)
+    world.check(NOW + timedelta(days=1))
+    slip(world, 15, "Put right.")
+    world.store.forget(first)
+    assert world.check(NOW + timedelta(days=1)) == [] and left(world) == ["F-1002"]
+
+
+def test_bills_closed_before_receipts_were_kept_with_them_still_count(world):
+    two_months(world)
+    slip(world, 15)
+    world.check(NOW + timedelta(days=1))
+    path = world.store.root / bills.FILE
+    state = json.loads(path.read_text())
+    for b in state["bills"]:
+        b.pop("receipt", None)
+    path.write_text(json.dumps(state))
+    assert world.check(NOW + timedelta(days=1)) == [] and left(world) == ["F-1002"]
+
+
+def test_a_bill_opened_again_isnt_closed_by_the_same_receipt(world):
+    world.email("Payment reminder", "F-1001 EUR 29.99", answer=unpaid(29.99, refs=["F-1001"]))
+    world.check()
+    slip(world, 15)
+    day = NOW + timedelta(days=1)
+    world.check(day)
+    bills.mark(world.store, "Nordtel", "open", day)
+    assert world.check(day) == [] and left(world) == ["F-1001"]
+    slip(world, 16)
+    assert world.check(day + timedelta(days=1)) == ["✅ Paid: Nordtel (internet), EUR 29.99."]
+
+
 def test_the_owners_word_settles_it_for_good(world):
     world.email("Unpaid invoice", "EUR 48.75", answer=unpaid())
     world.check()

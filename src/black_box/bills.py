@@ -204,7 +204,7 @@ def _merge(state: dict, e, new: dict, record: dict, known: bool, quiet: bool, to
     mine = [b for b in state["bills"] if b["state"] == "open" and b["first"] <= at and _same(b, new, at)]
     if new["kind"] in ("paid", "ended"):
         mine = [b for b in mine if b["last"] <= at]
-        for bill in mine if new["kind"] == "ended" else _paid_one(mine, new):
+        for bill in mine if new["kind"] == "ended" else [] if _known_payment(state, new, at) else _paid_one(mine, new):
             part = new["kind"] == "paid" and _less(new, bill)
             # one they never heard was unpaid (settled within minutes, say) isn't news now it is paid
             hush = quiet or not _heard(bill, at)
@@ -219,7 +219,7 @@ def _merge(state: dict, e, new: dict, record: dict, known: bool, quiet: bool, to
         if settled and (settled["state"] in ("not_mine", "ignored") or settled["closed"] >= at):
             return  # the owner said so, or the reminder crossed the payment
         if settled and set(settled["refs"]) & set(new["refs"]):
-            settled.update(state="open", closed="", by="")  # they say that very bill isn't paid after all
+            _reopen(settled)  # they say that very bill isn't paid after all
             mine = [settled]
         elif _dropped(state, new):
             return
@@ -250,6 +250,16 @@ def _merge(state: dict, e, new: dict, record: dict, known: bool, quiet: bool, to
         bill["tell"] = {e.key: ""}  # only the newest word on it is worth a message
     elif AS_MAIL + e.key not in bill["told"]:
         bill["told"].append(AS_MAIL + e.key)
+
+
+def _known_payment(state: dict, new: dict, at: str) -> bool:
+    """Whether an email tells of a payment that closed a bill already: by that bill's number, or, with no number to tell
+    them apart, within days of it, when a receipt, another email or the owner said so first."""
+    shares = lambda b: bool(set(b.get("refs") or []) & set(new["refs"]))
+    if any(b["state"] == "open" and shares(b) for b in state["bills"]):
+        return False
+    return any(b["state"] != "open" and shares(b) or b["state"] == "paid" and _same(b, new, at)
+               and _days(b["closed"], at) <= mailreceipts.SAME_DAYS for b in state["bills"])
 
 
 def _paid_one(mine: list[dict], new: dict) -> list[dict]:
@@ -291,6 +301,13 @@ def _heard(bill: dict, at: str) -> bool:
     return any(not (soon and k.startswith(AS_MAIL)) for k in bill["told"]) or bill["first"][:10] < at[:10]
 
 
+def _reopen(bill: dict) -> None:
+    """Not paid after all. The receipt that closed it is still its own, and closes nothing else."""
+    if receipt := bill.pop("receipt", ""):
+        bill["receipts_before"] = [*(bill.get("receipts_before") or []), receipt]
+    bill.update(state="open", closed="", by="")
+
+
 def _close(bill: dict, state: str, by: str, at: str, quiet: bool = True) -> None:
     bill.update(state=state, closed=at, by=by, tell={})
     if not quiet and state == "paid":
@@ -325,15 +342,22 @@ def _withdraw(store: Store, state: dict, now: datetime) -> None:
 def _tidy(store: Store, state: dict, now: datetime) -> None:
     """Closes what a receipt shows was paid, and what nobody has written about any more."""
     at = now.isoformat(timespec="minutes")
-    ledger = store.ledger()
+    receipts = _unclaimed(state, store.ledger())
+    for by_number in (True, False):  # those that say which bill they are for go first
+        for receipt in list(receipts):
+            fits = [b for b in state["bills"] if b["state"] == "open" and _pays(receipt, b)
+                    and (_number(receipt, b) == "its own" if by_number else _number(receipt, b) != "another")]
+            if not fits:
+                continue
+            bill = min(fits, key=lambda b: b["first"])
+            receipts.remove(receipt)
+            bill["receipt"] = _file(receipt)
+            _close(bill, "paid", f"the receipt of {receipt['date']}", at,
+                   quiet=not bill["told"] or not _heard(bill, (now - mail.POLL_EVERY).isoformat(timespec="minutes")))
     for bill in state["bills"]:
         if bill["state"] != "open":
             continue
-        receipt = next((r for r in ledger if _pays(r, bill)), None)
-        if receipt:
-            _close(bill, "paid", f"the receipt of {receipt['date']}", at,
-                   quiet=not bill["told"] or not _heard(bill, (now - mail.POLL_EVERY).isoformat(timespec="minutes")))
-        elif _went_through(bill, now.date()):
+        if _went_through(bill, now.date()):
             _close(bill, "old", "no more reminders since they tried again", at)
         elif now - datetime.fromisoformat(bill["last"]) > QUIET_FOR:
             _close(bill, "old", "no news for two months", at)
@@ -343,15 +367,59 @@ def _tidy(store: Store, state: dict, now: datetime) -> None:
     state["seen"] = {k: d for k, d in state["seen"].items() if d >= first}
 
 
+def _file(row: dict) -> str:
+    return mailreceipts._sidecar(row.get("file") or "") or f"{row.get('merchant')}|{row.get('date')}|{row.get('total')}"
+
+
+def _unclaimed(state: dict, ledger: list[dict]) -> list[dict]:
+    """The receipts that no payment known already accounts for, oldest first: a receipt shows one payment. One that was
+    told of by an email or the owner takes its receipt here, whenever that is filed."""
+    payments = []
+    for b in state["bills"]:
+        payments += [(b, p, p["at"]) for p in b.get("parts") or []]
+        if b["state"] == "paid":
+            payments.append((b, b, b["closed"]))
+    used = {p.get("receipt") for _, p, _ in payments} | {f for b in state["bills"] for f in b.get("receipts_before") or []}
+    files = {_file(r) for r in ledger}
+    left = sorted((r for r in ledger if _file(r) not in used), key=lambda r: str(r.get("date", "")))
+    for bill, payment, at in payments:
+        if payment.get("receipt") in files:
+            continue  # else it has none yet, or it was filed again under another name
+        near = [(datetime.fromisoformat(at) + timedelta(days=n)).date().isoformat()
+                for n in (-mailreceipts.SAME_DAYS, mailreceipts.SAME_DAYS)]
+        fits = [r for r in left if _sum_fits(r, {**bill, "amount": payment["amount"], "currency": payment["currency"]})
+                and min(near[0], bill["last"][:10]) <= str(r.get("date", "")) <= near[1] and _number(r, bill) != "another"]
+        if fits:
+            mine = next((r for r in fits if _number(r, bill)), fits[0])
+            payment["receipt"] = _file(mine)
+            left.remove(mine)
+    return left
+
+
 def _pays(row: dict, bill: dict) -> bool:
     """Whether a receipt is for this bill: the same company and amount, on or after the day of the last reminder."""
+    return _sum_fits(row, bill) and str(row.get("date", "")) >= bill["last"][:10]
+
+
+def _sum_fits(row: dict, bill: dict) -> bool:
     try:
         total = float(row.get("total") or 0)
     except ValueError:
         return False
-    return (bill["amount"] is not None and abs(total - bill["amount"]) < 0.005
-            and str(row.get("currency")) == bill["currency"] and str(row.get("date", "")) >= bill["last"][:10]
+    return (bill["amount"] is not None and abs(total - bill["amount"]) < 0.005 and str(row.get("currency")) == bill["currency"]
             and mailreceipts._alike(str(row.get("merchant", "")), bill["company"]))
+
+
+def _number(row: dict, bill: dict) -> str:
+    """"its own" when the bill's number is in the receipt's note, "another" when one of the same make is there instead
+    (F-1003 for F-1001), "" when nothing says."""
+    bare = lambda text: re.sub(r"[^a-z0-9]", "", text.casefold())
+    refs = {bare(r) for r in bill.get("refs") or []} - {""}
+    said = {bare(w) for w in re.split(r"[\s,;:()]+", str(row.get("note") or ""))}
+    if refs & said:
+        return "its own"
+    make = lambda numbers: {re.sub(r"\d", "0", n) for n in numbers if re.search(r"\d", n)}
+    return "another" if make(refs) & make(said) else ""
 
 
 def _process(store: Store, todo: dict[str, dict], now: datetime, quiet: bool, connect, ask,
@@ -661,7 +729,8 @@ def mark(store: Store, which: str, state: str, now: datetime | None = None, ever
                                   + "; ".join(_choice(b) for b in found))
         for bill in found:
             if state == "open":
-                bill.update(state="open", closed="", by="", last=at)
+                _reopen(bill)
+                bill["last"] = at
                 bill.pop("whole", None)
             else:
                 _close(bill, state, YOU, at)
