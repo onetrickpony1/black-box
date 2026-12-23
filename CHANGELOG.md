@@ -439,6 +439,8 @@
 - Closed ways an errand could press a final button without your yes: typing words with a space while a button had the
   focus, Enter on a tick box, a page that swaps its button as the mouse arrives, a page that opens in a new window, and
   a "Next" button whose form goes to a final step.
+- "You sure?", "yes?" and "yes 👎" no longer count as your yes to an errand's last step, and "the 21:30?" no longer picks
+  21:30: the errand is told what you said. "Yes!", "ok 👍" and "yes please 🙂" still do.
 - In the live view, a word the phone corrects is no longer lost, and the link open in two places no longer jumps
   between them: the newest one has it.
 - What you type into a form is no longer remembered by the errand browser, and an errand that is stopped from outside

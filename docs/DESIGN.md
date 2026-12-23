@@ -586,8 +586,10 @@ and, for a delivery errand, the parcels black-box knows from the mail. The model
 - *Enter and space* press what has the focus, so they are judged like a click on it; Enter in a text field is a
   click on its form's first button. Other keys are an allow-list (Tab, arrows, Escape, BackSpace...): no browser
   shortcuts.
-- *An approval* comes only from `ask_owner` with kind approve or choose and an answer that isn't no. It lets three
-  final clicks through within 20 minutes, for this errand only. Even then, a final click whose form still has an
+- *An approval* comes only from `ask_owner` with kind approve or choose and an answer that is a plain yes or names one
+  of the choices, and nothing else. "Yes but 8pm", "yes?", "you sure" and "yes 👎" are passed on as what the owner said and
+  allow nothing: beside ordinary punctuation and friendly symbols (`HARMLESS` in session.py), only a symbol from the
+  choice's own text may be in it. It lets three final clicks through within 20 minutes, for this errand only. Even then, a final click whose form still has an
   opt-in or upsell ticked is refused until it is unticked (or the model says the owner asked for it).
 - *Never typed:* anything that passes the Luhn check as a card number, anywhere; nothing at all into a password
   field, a field marked `one-time-code` or `cc-*`, or one named or labelled for a password, PIN, code, card

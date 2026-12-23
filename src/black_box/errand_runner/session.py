@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 import time
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -72,14 +73,38 @@ ORDINALS = {"first": 0, "1st": 0, "1": 0, "second": 1, "2nd": 1, "2": 1, "third"
 FILLER = {"the", "one", "please", "ok", "okay", "yes", "that", "go", "with", "for", "pick", "take", "i'll", "let's"}
 
 
+# What may stand beside the words of a yes or a choice without changing it: ordinary punctuation, a smile, a skin
+# tone. Any other symbol (a question mark, 👎, ❌, 🤔, one nobody thought of) makes it an answer to ask about again.
+HARMLESS = set(".,!…:;-–—'\"“”‘’*()#‼❗❕" "👍👌👏🙌🙏🤝💪🫡🫶🆗💯✅☑✔✓🎉🥳🎊✨🚀🔥⭐🌟"
+               "🙂😊😀😃😄😁😆😉😎😋😍🥰🤩😘🤗😇☺❤🧡💛💚💙💜🤎🖤🤍🩷♥💕💖"
+               "\u200d\ufe0e\ufe0f\u20e3" "\U0001f3fb\U0001f3fc\U0001f3fd\U0001f3fe\U0001f3ff")
+SAD = re.compile(r"[:;]['’]?-?\(|\)-?['’]?[:;]")  # made of harmless ones
+# "you sure", "yes you sure", "that ok": a question, also without its mark ("thank you" isn't)
+ASKS_BACK = re.compile(r"(?:.* )?(?<!thank )you\b.*|(?:that|it)(?: .*)?")
+WORD = re.compile(r"[\w'’]+|👍|✅")
+
+
 def _words(text: str) -> list[str]:
-    return re.findall(r"[\w'’]+|👍|✅", str(text or "").lower().replace("’", "'"))
+    return WORD.findall(str(text or "").lower().replace("’", "'"))
+
+
+def _symbols(text: str) -> Counter:
+    """What stands between the words of a text, spaces left out."""
+    return Counter("".join(WORD.sub("", str(text or "").lower()).split()))
+
+
+def _doubtful(text: str, choice: str = "") -> bool:
+    """Whether an answer has a symbol in it that may make it something else than its words say. The ones in the
+    text of the choice it names are that choice's own."""
+    return bool(set(_symbols(text) - _symbols(choice)) - HARMLESS) or bool(SAD.search(text) and not SAD.search(choice))
 
 
 def plain_yes(text: str) -> bool:
-    """Whether an answer is a yes and nothing else ("yes", "ok go ahead", "yes please"): "yes but 8pm" isn't."""
+    """Whether an answer is a yes and nothing else ("yes", "ok go ahead", "yes please 🙂"): "yes but 8pm", "yes?",
+    "you sure" and "yes 👎" aren't."""
     words = _words(text)
-    return bool(words) and all(w in YES_WORDS for w in words) and any(w in STRONG_YES for w in words)
+    return bool(words) and all(w in YES_WORDS for w in words) and any(w in STRONG_YES for w in words) \
+        and not _doubtful(text) and not ASKS_BACK.fullmatch(" ".join(words))
 
 
 def said_no(text: str) -> bool:
@@ -89,17 +114,18 @@ def said_no(text: str) -> bool:
 
 
 def picked(text: str, choices: list[str]) -> str:
-    """The choice an answer names and nothing more ("21:30", "the second one"), or ""."""
+    """The choice an answer names and nothing more ("21:30", "the second one"), or "". "The 21:30?" names none."""
     words = [w for w in _words(text) if w not in FILLER]
     if not words or not choices:
         return ""
     if len(words) == 1 and words[0] in ORDINALS and ORDINALS[words[0]] < len(choices) and \
             words[0] not in {w for c in choices for w in _words(c)}:
-        return choices[ORDINALS[words[0]]]
-    for choice in choices:
-        if words == [w for w in _words(choice) if w not in FILLER]:
-            return choice
-    return ""
+        return "" if _doubtful(text) else choices[ORDINALS[words[0]]]
+    named = [c for c in dict.fromkeys(choices)
+             if words == [w for w in _words(c) if w not in FILLER] and not _doubtful(text, c)]
+    if len(named) > 1:  # "Menu C" and "Menu C+" have the same words: only the symbols tell them apart
+        named = [c for c in named if _symbols(c) == _symbols(text)]
+    return named[0] if len(named) == 1 else ""
 
 
 @dataclass

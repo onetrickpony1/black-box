@@ -17,7 +17,7 @@ from black_box import suggestions
 from black_box.errand_runner import (
     ANSWER, DESKTOP, QUESTION, RESULT, RUN, STATUS, STEPS, STOP, chat, desktop, guard, next_step, runner)
 from black_box.errand_runner.channel import Channel, FileChannel
-from black_box.errand_runner.session import Session
+from black_box.errand_runner.session import Session, picked
 from black_box.store import FilingError, Store
 
 # --------------------------------------------------------------------------------------------- probes
@@ -1268,17 +1268,20 @@ def test_a_long_answer_from_the_owner_reaches_the_errand_whole(store):
 # --------------------------------------------------------------------------------------------- reading the owner
 
 @pytest.mark.parametrize("said", ["yes but make it 8pm", "wait", "make it 9pm instead", "how much is it?",
-                                  "not yet", "hold on"])
+                                  "not yet", "hold on", "you sure?", "you sure", "sure that's right?", "that correct?",
+                                  "that ok", "yes?", "yes？", "ok ⁉️", "yes 👎", "👍👎", "yes 👎🏽", "yes ❌", "ok 🤔",
+                                  "yes ✋", "yes 🙅‍♀️", "ok 🙂‍↔️", "yes :(", "yes ⏳"])
 def test_only_a_plain_yes_allows_a_final_click(store, said):
     folder = errand(store)
     s, d = session(folder, {(1, 1): CONFIRM})
     answer_when_asked(folder, said)
     reply = s.ask_owner("Table for 4 on Friday at 20:00, 40 euros. Shall I confirm?", "approve").text
-    assert "isn't a plain yes" in reply and said in reply
+    assert "isn't a plain yes" in reply and repr(said) in reply
     assert "Refused" in s.click(1, 1, "Confirm", commits=True).text and d.done == []
 
 
-@pytest.mark.parametrize("said", ["yes", "Yes please", "ok go ahead", "yep, book it", "👍"])
+@pytest.mark.parametrize("said", ["yes", "Yes please", "ok go ahead", "yep, book it", "👍", "yes!", "ok 👍", "👍🏽",
+                                  "yes please 🙂", "Yes. Go ahead…", "that's fine", "ok, thank you ❤️", "yes :)", "✅"])
 def test_a_plain_yes_still_allows_it(store, said):
     folder = errand(store)
     s, d = session(folder, {(1, 1): CONFIRM})
@@ -1306,6 +1309,18 @@ def test_a_choice_is_a_go_ahead_only_when_it_names_one(store, said, ok):
     assert ("chose: 21:30" in reply) is ok
     s.click(1, 1, "Confirm 21:30", commits=True)
     assert (d.done == [("click", 1, 1)]) is ok
+
+
+MENUS = ["Set menu (€45)", "Fish & chips?", "Menu C+", "Menu C"]
+
+
+@pytest.mark.parametrize("said, choice", [
+    ("Set menu (€45)", MENUS[0]), ("the set menu 45 🙂", MENUS[0]), ("the set menu €45?", ""), ("fish & chips", MENUS[1]),
+    ("Fish & chips?", MENUS[1]), ("fish & chips??", ""), ("fish and chips 👎", ""), ("menu C", MENUS[3]),
+    ("menu C+", MENUS[2]), ("the second one!", MENUS[1]), ("2️⃣", MENUS[1]), ("#2", MENUS[1]), ("2?", ""),
+    ("the first one ❌", "")])
+def test_a_choice_with_a_doubt_beside_it_isnt_picked(said, choice):
+    assert picked(said, MENUS) == choice
 
 
 def test_a_yes_to_an_earlier_step_is_not_spent_on_the_final_click(store):
