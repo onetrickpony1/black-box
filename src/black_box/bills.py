@@ -7,7 +7,8 @@ small Claude run per few emails says who is owed what. An amount counts only whe
 here pays anything, and no link from an email is ever passed on: a made-up unpaid bill is a common scam, so the first
 one from a sender black-box has never had mail from is told with a warning.
 
-A new bill is told once. One found in older mail, or in the look back through it, waits quietly for the brief, unless it
+A new bill is told once. One found in older mail (read days after it came), or in the look back through it, waits
+quietly for the brief, unless it
 is pressing (a last warning, a debt collector, its last day gone): those are told at once, in one message.
 
 A bill is kept in ``bills.json`` in the data folder, without the email's text.
@@ -197,7 +198,7 @@ def _dropped(state: dict, new: dict) -> bool:
 
 def _merge(state: dict, e, new: dict, record: dict, known: bool, quiet: bool, today: date) -> None:
     at = e.received.isoformat(timespec="minutes")
-    quiet = quiet or bool(record.get("backfill"))
+    quiet = quiet or bool(record.get("backfill")) or mail.old_news(record)
     # what an email says can only be about a bill it came after
     mine = [b for b in state["bills"] if b["state"] == "open" and b["first"] <= at and _same(b, new, at)]
     if new["kind"] in ("paid", "ended"):

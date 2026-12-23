@@ -396,6 +396,98 @@ def test_a_renumbered_mailbox_files_only_what_is_new(world):
     assert len(mail.read_day(world.store.root, NOW.date())) == 2
 
 
+def away(world, came, until, subject="Interview", sender="Jane Doe <jane@example.com>", **more):
+    """An email that came a number of days before `until`, while the mailbox couldn't be read."""
+    world.boxes[OWNER].add(message(sender, subject, headers=[f"X-N: {came}"]).replace(b"Message-ID: <", f"Message-ID: <{came}".encode()),
+                           when=until - timedelta(days=came), **more)
+
+
+def test_important_mail_from_while_the_inbox_couldnt_be_read_is_told(world):
+    world.answer = interview_is_important
+    world.poll()
+    back = NOW + timedelta(days=11)
+    away(world, 9, back)
+    away(world, 2, back, sender="Nina Borg <nina@example.com>")
+    away(world, 0, back, sender="Sam Borg <sam@example.com>")
+    world.poll(now=back)
+    # one of the last three days alerts, with the day it came; the older one waits for the digest, and only once
+    assert [t.partition(".")[0] for t in world.sent] == [
+        "📧 Nina Borg: Jane asks you to confirm the interview time (by Tue 22 Dec, came Tue 10:00)",
+        "📧 Sam Borg: Jane asks you to confirm the interview time (by Tue 22 Dec)"]
+    lines, ids = mail.digest(world.store, back)
+    assert lines == "- ❗ Jane Doe asks you to confirm the interview time (by Tue 22 Dec, came Tue 22 Dec)."
+    mail.mark_reported(ids, back)
+    world.poll(now=back + timedelta(minutes=5))
+    assert len(world.sent) == 2 and mail.digest(world.store, back + timedelta(hours=8)) == ("", [])
+
+
+def test_the_mail_of_a_long_time_away_is_read_in_several_checks_and_none_is_lost(world, monkeypatch):
+    monkeypatch.setattr(mail, "MAX_PER_POLL", 2)
+    world.answer = interview_is_important
+    world.poll()
+    back = NOW + timedelta(days=30)
+    for days in (28, 21, 14, 7, 6):
+        away(world, days, back)
+    for n in range(4):
+        world.poll(now=back + timedelta(minutes=5 * n))
+    lines, ids = mail.digest(world.store, back + timedelta(minutes=20))
+    assert len(ids) == 5 == len(lines.splitlines()) and world.sent == []
+
+
+def test_a_new_password_brings_the_mail_from_while_the_old_one_was_refused(world, monkeypatch):
+    world.answer = interview_is_important
+    world.poll()
+    with mail._state() as state:  # as it was kept before "read_to"
+        del state["accounts"][OWNER]["read_to"]
+    back = NOW + timedelta(days=10)
+    away(world, 9, back)
+    monkeypatch.setattr(mail, "_now", lambda: back.isoformat(timespec="seconds"))
+    mail.add_account(OWNER, "right", connect=world.connect)
+    world.poll(now=back + timedelta(minutes=1))
+    assert "Jane Doe" in mail.digest(world.store, back + timedelta(minutes=1))[0]
+
+
+def test_old_mail_is_never_told_as_new(world):
+    world.answer = interview_is_important
+    world.poll()
+    away(world, 0, NOW + timedelta(minutes=2))
+    world.poll(now=NOW + timedelta(minutes=5))
+    mail.mark_reported([mail.recent(world.store.root, NOW, 1)[0]["id"]], NOW)
+    world.sent.clear()
+    # the owner moves an email of last month back to the inbox
+    away(world, 30, NOW)
+    [moved] = world.poll(now=NOW + timedelta(minutes=10))
+    assert "late" not in moved
+    # mail that was read days late before this was kept: no "late" on it, and nothing in the state of the mailbox
+    old = {**moved, "id": "before", "time": (NOW - timedelta(days=9)).isoformat(), "msgid": "", "seen": NOW.isoformat()}
+    mail.file_records(world.store, [old])
+    with mail._state() as state:
+        del state["accounts"][OWNER]["read_to"]
+    world.poll(now=NOW + timedelta(minutes=15))
+    assert world.sent == [] and mail.digest(world.store, NOW + timedelta(hours=9)) == ("", [])
+    assert [r["id"] for r in mail.recent_news(world.store.root, NOW, 3)] != [] and all(
+        r["id"] not in ("before", moved["id"]) for r in mail.recent_news(world.store.root, NOW, 3))
+
+
+def test_a_night_with_the_computer_off_changes_nothing(world):
+    world.answer = interview_is_important
+    world.poll()
+    morning = NOW + timedelta(hours=22)
+    world.boxes[OWNER].add(message("Jane Doe <jane@example.com>", "Interview"), when=NOW + timedelta(hours=13))
+    [r] = world.poll(now=morning)
+    assert "late" not in r and len(world.sent) == 1 and "came" not in world.sent[0]
+
+
+def test_going_back_doesnt_hide_the_mail_that_still_has_to_be_read(world):
+    world.answer = interview_is_important
+    world.poll()
+    back = NOW + timedelta(days=9)
+    away(world, 8, back)
+    world.poll(now=back, backfill_days=20)
+    world.poll(now=back + timedelta(minutes=5))
+    assert "Jane Doe" in mail.digest(world.store, back + timedelta(minutes=5))[0]
+
+
 def test_app_passwords_stay_private_and_out_of_the_data_folder(world, monkeypatch):
     path = mail.accounts_path()
     assert os.stat(path).st_mode & 0o777 == 0o600

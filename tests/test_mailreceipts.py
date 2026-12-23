@@ -309,6 +309,15 @@ def test_new_mail_is_looked_at_once_and_the_evening_digest_says_so_once(world):
     assert mailreceipts.digest_lines(world.store, NOW) == ("", [])
 
 
+def test_a_receipt_from_while_the_inbox_couldnt_be_read_is_filed(world):
+    world.poll()
+    back = NOW + timedelta(days=12)
+    world.boxes[OWNER].add(email_of("Shop <a@shop.example>", "Your receipt", "One 12.50"), when=NOW + timedelta(days=1))
+    world.says["One"] = paid("Shop", 12.5)
+    assert states(live(world, back)) == [("filed", "Shop", 12.5)]
+    assert live(world, back + timedelta(minutes=5)) == [] and "EUR 12.50" in mailreceipts.digest_lines(world.store, back)[0]
+
+
 def test_the_tick_files_them_and_the_digest_goes_out_with_them(world, monkeypatch):
     from black_box import diarist
 

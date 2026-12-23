@@ -366,6 +366,11 @@ login before saving it.
   (`X-GM-RAW`) over All Mail in every account: the newest 15, each with the first 400 characters of its text, links
   and codes out. Nothing is kept. Its ids (`gmail:ADDRESS:UIDVALIDITY:UID`) work in `read_email`. An account that
   couldn't be searched is named, so the chat doesn't claim more than it looked at.
+- **Mail that waited to be read.** `mail-state.json` keeps until when each inbox was read (`read_to`). What came after that and
+  is over a day old when it is read (the computer was off, the password was refused) gets `late` on its record, the moment
+  it was read, and counts as news from then: its receipts and bills are looked at, and it is told with the day it came.
+  Important mail alerts when it is up to 3 days old, between 09:00 and 21:00, and goes in the next digest otherwise. Older mail
+  the owner moves into the inbox isn't news.
 - **When Claude can't answer** (`claude_up.py`), the mail is kept as `unsorted` and tried again after 10, 20, 40 minutes and
   so on, at least hourly while Claude is away, for 8 days. Late important mail alerts between 09:00 and 22:00, with the day
   it came. When it is over 3 days old it goes in the next digest instead. After 20 minutes with mail waiting, one message
@@ -373,8 +378,8 @@ login before saving it.
 
 ### Receipts in the mail
 
-`mailreceipts.py` files purchases and refunds that arrive by email. It runs after each mail check, over the last 3 days'
-records it hasn't looked at, and `black-box mail receipts --since DAY` goes back further, through All Mail.
+`mailreceipts.py` files purchases and refunds that arrive by email. It runs after each mail check, over the records of
+the last 3 days (by when the mail came, or was read when it had to wait) it hasn't looked at, and `black-box mail receipts --since DAY` goes back further, through All Mail.
 
 - **Which emails.** Those in Gmail's own Purchases group, those with a `charge` fact, and those whose subject or sender
   looks like a purchase. Parcel news is left out: a dispatch email repeats the order's price, or part of it.
@@ -512,7 +517,7 @@ by company and amount. It leaves the list when an email says it was paid or is o
 company is filed, the company said it would try the direct debit again and then stayed silent for ten days, nobody has
 written for two months, or the owner says so (`mark_bill`). Important mail was told already as mail; other bills get one
 message each, with a warning when the sender's domain never wrote before. `black-box mail bills --since DAY` goes back
-through the mail black-box has, quietly, except that bills that press (a last warning, a debt collector, a date passed)
+through the mail black-box has, quietly, as is mail that was read over 3 days late, except that bills that press (a last warning, a debt collector, a date passed)
 are told at once, in one message. `black-box mail bills --told` marks all of them as told, for bills the owner heard about
 some other way.
 

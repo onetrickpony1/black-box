@@ -181,6 +181,18 @@ def test_a_pressing_bill_in_older_mail_is_told_at_once_and_the_rest_waits(world)
     assert world.check(NOW + timedelta(minutes=5)) == []
 
 
+def test_bills_from_while_the_inbox_couldnt_be_read_are_kept_and_told_in_one_message(world):
+    late = {"late": NOW.isoformat(timespec="seconds"), "seen": NOW}
+    world.email("Final notice", "EUR 180.00", at=NOW - timedelta(days=9), **late,
+                answer=unpaid(180, company="Gym", last_warning=True))
+    world.email("Last reminder: invoice", "EUR 900.00", at=NOW - timedelta(days=5), **late,
+                answer=unpaid(900, company="Landlord", last_warning=True))
+    world.email("Unpaid invoice", "EUR 48.75", at=NOW - timedelta(days=6), answer=unpaid(), **late)
+    [text] = world.check()
+    assert "Gym" in text and "Landlord" in text and "Nordtel" not in text
+    assert len(bills.listed(world.store)) == 3 and world.check(NOW + timedelta(minutes=5)) == []
+
+
 def test_one_settled_later_in_the_same_old_mail_is_not_told(world):
     world.email("Final notice", "EUR 180.00", at=NOW - timedelta(days=9),
                 answer=unpaid(180, company="Gym", last_warning=True))

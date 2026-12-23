@@ -19,6 +19,9 @@ SETTLE_FOR first, as it is often paid within minutes, and then there is nothing 
 morning brief and the evening mail digest (the `mail` job). Each email is reported once, and newsletters alone are
 never worth a digest.
 
+Mail that came while an inbox couldn't be read (the computer was off, the password was refused) counts as news when it is
+read, and is told with the day it came. An important email older than LATE_NEWS by then goes in the next digest.
+
 Mail that couldn't be sorted (Claude's usage limit was used up, say) is filed as "unsorted" and tried again, later and
 later, until it is (`sort_waiting`). It then counts as mail that has just come, unless it is older than LATE_NEWS.
 
@@ -78,9 +81,11 @@ DEADLINE_CHARS = 80  # a phrase such as "by the end of January, or the account c
 DIGEST_DAYS = 7  # how far back the digests look for mail not reported yet
 SORT_DAYS = 8  # how long mail that couldn't be sorted is tried again: a weekly usage limit is back by then
 SORT_EVERY = timedelta(hours=1)  # while Claude is unavailable, the longest wait before the next try
-LATE_NEWS = timedelta(days=3)  # mail sorted later than this after it came is no news: the digest has it if it matters
+LATE_NEWS = timedelta(days=3)  # mail read or sorted later than this after it came is no news: it waits for the digest
+LATE_DAYS = 100  # how far back mail is looked for that was only read or sorted lately (the computer was off for weeks)
 KEEP_REPORTED = timedelta(days=21)  # how long an id is remembered as reported
-PUSH_WITHIN = timedelta(hours=24)  # important mail older than this when first seen waits for the digest
+PUSH_WITHIN = timedelta(hours=24)  # important mail is sent this long after it was first seen; then the digest has it
+WAITED = timedelta(hours=24)  # mail older than this when first read waited to be read: it is told with the day it came
 DIGEST_LINES = 15
 SETTLE_FOR = timedelta(minutes=10)  # a failed payment is told this long after its email, unless it was paid by then
 SETTLED_WITHIN = timedelta(days=14)  # later mail from the same sender shown beside an important email
@@ -352,7 +357,9 @@ def add_account(address: str, password: str, name: str = "", connect=None) -> st
     with _state() as state:
         mine = state["accounts"].get(address) or {}
         if mine.get("uidvalidity") != validity:  # a new account (or a changed mailbox): start from now
-            mine = {"uidvalidity": validity, "last_uid": newest, "started": _now()}
+            mine = {"uidvalidity": validity, "last_uid": newest, "started": _now(), "read_to": _now()}
+        # with a new password: what came since the old one was refused is still to be read
+        mine.setdefault("read_to", mine.get("checked") or _now())
         mine.update(ok=True, error="", checked=_now())
         state["accounts"][address] = mine
     return f"Added {address}" + (f" as {account.name}" if account.name else "") + ". Mail from now on is read."
@@ -629,6 +636,7 @@ class Found:
     body: str = ""
     thread: str = ""  # Gmail's thread id, for telling whether the owner answered
     purchase: bool = False  # Gmail counts it among purchases: looked at for a receipt (mailreceipts.py)
+    waited: bool = False  # it came while the mailbox couldn't be read
 
 
 def poll(store: Store, send: Callable[[str], bool] | None = None, now: datetime | None = None, connect=None,
@@ -770,7 +778,9 @@ def _poll_inbox(imap: ReadOnly, account: Account, mine: dict, now: datetime, bac
     """The new messages in the inbox, and the account's state to save once they are filed."""
     validity, uidnext = imap.examine()
     previous = mine.get("checked")
-    mine = {**mine, "ok": True, "error": "", "checked": now.isoformat(timespec="seconds")}
+    read_to = str(mine.get("read_to") or previous or "")  # all that came before this has been read
+    mine = {**mine, "ok": True, "error": "", "checked": now.isoformat(timespec="seconds"),
+            "read_to": now.isoformat(timespec="seconds")}
     known = mine.get("uidvalidity")
     last = mine.get("last_uid") if isinstance(mine.get("last_uid"), int) else None
     if backfill_days:
@@ -778,6 +788,7 @@ def _poll_inbox(imap: ReadOnly, account: Account, mine: dict, now: datetime, bac
         uids = imap.search("SINCE", _imap_date(since))
         if known == validity and last is not None:
             uids = [u for u in uids if u <= last]  # newer ones are the poll's, with alerts
+            mine["read_to"] = read_to
         else:
             mine.update(uidvalidity=validity, last_uid=uids[-1] if uids else _start_uid(imap, uidnext))
         return _read(imap, account, validity, uids), mine
@@ -795,14 +806,26 @@ def _poll_inbox(imap: ReadOnly, account: Account, mine: dict, now: datetime, bac
             since = now.date() - timedelta(days=1)
         uids = imap.search("SINCE", _imap_date(min(since, now.date() - timedelta(days=1))))[-MAX_PER_POLL:]
         mine.update(uidvalidity=validity, last_uid=uids[-1] if uids else _start_uid(imap, uidnext))
-        return _read(imap, account, validity, uids), mine
+        return _waited(_read(imap, account, validity, uids), read_to, now), mine
     if uidnext is not None and uidnext - 1 <= last:
         return [], mine
     # "n:*" always includes the newest message, even when it is older than n: hence the filter
-    uids = [u for u in imap.search("UID", f"{last + 1}:*") if u > last][:MAX_PER_POLL]
+    uids = [u for u in imap.search("UID", f"{last + 1}:*") if u > last]
+    if len(uids) > MAX_PER_POLL:
+        mine["read_to"] = read_to  # the rest waits for the next poll
+    uids = uids[:MAX_PER_POLL]
     if uids:
         mine["last_uid"] = uids[-1]
-    return _read(imap, account, validity, uids), mine
+    return _waited(_read(imap, account, validity, uids), read_to, now), mine
+
+
+def _waited(found: list[Found], read_to: str, now: datetime) -> list[Found]:
+    """Marks the mail that came since the inbox was last read, longer than WAITED ago. Old mail that is new to the inbox
+    for another reason (the owner moved it there) isn't news, and isn't marked."""
+    since = _stamp(read_to)
+    for f in found:
+        f.waited = since is not None and since - timedelta(hours=1) <= f.received < now - WAITED
+    return found
 
 
 def _start_uid(imap: ReadOnly, uidnext: int | None) -> int:
@@ -1460,6 +1483,8 @@ def build_records(found: list[Found], now: datetime, model: str, rules: list[str
                 record["important"] = None  # the digest lists it by its subject meanwhile
         if quiet:
             record["backfill"] = True
+        elif f.waited:
+            record["late"] = record["seen"]
         out.append(record)
     return out
 
@@ -1554,7 +1579,7 @@ def waiting_for_sorting(root: Path, now: datetime) -> list[dict]:
     """The mail of the last SORT_DAYS that isn't sorted yet, oldest first."""
     mine, left_out = {a.address for a in load_accounts_safe()}, forgotten.stretches()
     out = []
-    for r in recent(root, now, SORT_DAYS):
+    for r in recent_news(root, now, SORT_DAYS):
         try:
             if unsorted(r) and r.get("account") in mine and not forgotten.covers(
                     datetime.fromisoformat(str(r.get("time"))), left_out):
@@ -1680,10 +1705,20 @@ def recent(root: Path, now: datetime, days: int) -> list[dict]:
 
 
 def recent_news(root: Path, now: datetime, days: int) -> list[dict]:
-    """recent, and with it mail from before that which was only sorted in those days."""
+    """recent, and with it mail from before that which was only read or sorted in those days ("late")."""
     since = (now.date() - timedelta(days=days)).isoformat()
-    return [r for r in recent(root, now, max(days, SORT_DAYS))
-            if str(r.get("time")) >= since or str(r.get("late") or "") >= since]
+    out = recent(root, now, days)
+    for back in range(days + 1, LATE_DAYS + 1):
+        path = day_file(root, now.date() - timedelta(days=back))
+        if path.exists() and '"late"' in path.read_text(encoding="utf-8", errors="replace"):
+            out += [r for r in read_day(root, now.date() - timedelta(days=back)) if str(r.get("late") or "") >= since]
+    return sorted(out, key=lambda r: str(r.get("time")))
+
+
+def old_news(r: dict) -> bool:
+    """Whether an email was read or sorted so long after it came that no message is sent about it: the digest has it."""
+    came, late = _stamp(r.get("time")), _stamp(r.get("late"))
+    return came is not None and late is not None and late - came > LATE_NEWS
 
 
 def file_records(store: Store, records: list[dict]) -> list[dict]:
@@ -1853,13 +1888,14 @@ def push_text(rows: dict | list[dict], question: str = "") -> str:
 
 
 def _came(r: dict) -> str:
-    """"came Mon 14:05", for mail that is only told now because it couldn't be sorted when it came."""
+    """"came Mon 14:05" or "came Mon 2 Mar", for mail that is only told now because it couldn't be read or sorted when it
+    came."""
     if not r.get("late"):
         return ""
     came, told = datetime.fromisoformat(str(r["time"])), datetime.fromisoformat(str(r["late"]))
     if told - came < timedelta(hours=1):
         return ""
-    return f"came {came:%a %H:%M}"
+    return f"came {came:%a %H:%M}" if told - came < timedelta(days=6) else f"came {came:%a} {came.day} {came:%b}"
 
 
 def _alike(a: dict, b: dict) -> bool:
@@ -1968,7 +2004,7 @@ def _pending(store: Store, now: datetime) -> tuple[list[list[dict]], list[str], 
     groups: list[list[dict]] = []
     waiting, over = [], []
     for r in rows:
-        if not r.get("important") or r.get("backfill") or r["id"] in done or _routine(r):
+        if not r.get("important") or r.get("backfill") or r["id"] in done or _routine(r) or old_news(r):
             continue
         try:
             if now - datetime.fromisoformat(str(r.get("seen"))) > PUSH_WITHIN:
@@ -2068,7 +2104,7 @@ def _unreported(store: Store, now: datetime) -> tuple[list[dict], list[dict], li
     from . import mailreceipts
 
     done = read_state()["reported"]
-    rows = [r for r in recent(store.root, now, DIGEST_DAYS)
+    rows = [r for r in recent_news(store.root, now, DIGEST_DAYS)
             if r["id"] not in done and not r.get("backfill") and str(r.get("seen", "")) <= now.isoformat()]
     receipts = {e["key"] for e in mailreceipts.entries(store.root) if e["state"] in ("filed", "same")}
     lines, counted = [], []
@@ -2103,7 +2139,7 @@ def digest(store: Store, now: datetime) -> tuple[str, list[str]]:
     def where(r: dict) -> str:
         return f"to {r.get('to')}" if many else ""
 
-    lines = [f"- {'❗ ' if r.get('important') else ''}{_said_by(r, where(r))}"
+    lines = [f"- {'❗ ' if r.get('important') else ''}{_said_by(r, _came(r), where(r))}"
              for r in worth[:DIGEST_LINES]]
     if len(worth) > DIGEST_LINES:
         lines.append(f"- and {len(worth) - DIGEST_LINES} more")
