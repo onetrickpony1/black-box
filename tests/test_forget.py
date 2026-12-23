@@ -100,6 +100,22 @@ def test_what_was_filed_goes_and_what_was_there_stays(store, ago):
     assert store._git("fsck", "--full").returncode == 0
 
 
+def test_a_file_your_own_git_settings_ignore_goes_too(store, ago, tmp_path):
+    ignore = tmp_path / "home/.config/git/ignore"  # git reads it without being told to
+    ignore.parent.mkdir(parents=True)
+    ignore.write_text("*.log\n")
+    with ago(5):
+        (tmp_path / "plan.log").write_text(SECRET)
+        store.keep([str(tmp_path / "plan.log")])
+        (tmp_path / "home/ignored").write_text("*.pdf\n")
+        (tmp_path / "home/.gitconfig").write_text(f"[core]\n\texcludesFile = {tmp_path}/home/ignored\n")
+        (tmp_path / "plan.pdf").write_text(SECRET)
+        store.keep([str(tmp_path / "plan.pdf")])
+    go(store)
+    assert not [p for p in (store.root / "inbox").rglob("*") if p.is_file() and p.name != ".keep"]
+    assert SECRET.encode() not in everything(store.root)
+
+
 def test_deleted_things_never_come_back(store, ago):
     with ago(200):
         store.file_note("notes", "Old secret", "private")

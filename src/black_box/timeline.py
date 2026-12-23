@@ -6,6 +6,7 @@ computer like the rest of the data folder.
 
 from __future__ import annotations
 
+import functools
 import html
 import re
 from datetime import date, datetime
@@ -90,8 +91,6 @@ def _safe(page: str) -> str:
 def _ignore(store: Store) -> None:
     """Keeps the page out of git in data folders made before it existed, and stops tracking a copy that was
     committed before the folder ignored it."""
-    import subprocess
-
     with store.locked():
         ignore = store.root / ".gitignore"
         lines = ignore.read_text(encoding="utf-8").splitlines() if ignore.exists() else []
@@ -101,8 +100,7 @@ def _ignore(store: Store) -> None:
         if not (store.root / ".git").exists():
             return
 
-        def git(*args: str) -> subprocess.CompletedProcess:
-            return subprocess.run(["git", *args], cwd=store.root, capture_output=True, check=False)
+        git = functools.partial(store._git, check=False)
 
         tracked = git("ls-files", "--error-unmatch", "timeline.html").returncode == 0
         if listed and not tracked:

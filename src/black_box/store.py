@@ -41,6 +41,11 @@ LEDGER_FIELDS = ("date", "merchant", "total", "currency", "vat", "category", "wa
                  "return_by")
 SAME_WORDS = timedelta(minutes=10)  # the same message kept again this soon is the same message
 GIT_ID = ("-c", "user.name=black-box", "-c", "user.email=black-box@localhost")
+# The owner's own git settings are for their own repos: here an ignore file would leave filings out of the history (and so
+# out of `!forget` and the backups), and a signing key, a hook or changed line ends would make a filing fail or differ
+GIT_PLAIN = tuple(arg for setting in (
+    "core.excludesFile=", "core.attributesFile=", "core.hooksPath=/dev/null", "core.autocrlf=false", "core.safecrlf=false",
+    "core.fsmonitor=false", "commit.gpgsign=false", "log.showSignature=false", "color.ui=false") for arg in ("-c", setting))
 
 
 class FilingError(ValueError):
@@ -186,7 +191,7 @@ class Store:
             mcp.write_text(json.dumps({"mcpServers": {"black-box": server}}, indent=2) + "\n", encoding="utf-8")
             made.append(".mcp.json")
         if not (self.root / ".git").exists():
-            self._git("init", "-q", "-b", "main")
+            self._git("init", "-q", "-b", "main", "--template=")
             made.append(".git")
         if made:
             self.commit("Set up black-box" if ".git" in made else "Updated black-box's setup: " + ", ".join(made))
@@ -513,9 +518,7 @@ class Store:
         if not commit:
             raise FilingError(f"nothing was deleted from {path} that can be brought back")
         self.commit("Kept what changed by hand")
-        back = subprocess.run(["git", *GIT_ID, "revert", "--no-commit", commit], cwd=self.root, capture_output=True,
-                              text=True, umask=0o077, check=False)
-        if back.returncode:
+        if self._git(*GIT_ID, "revert", "--no-commit", commit, check=False).returncode:
             self._git("revert", "--abort", check=False)
             raise FilingError(f"{path} was changed since, so it can't be brought back by itself: file it again")
         if self._git("diff", "--cached", "--quiet", check=False).returncode == 0:
@@ -646,7 +649,8 @@ class Store:
             self._git(*GIT_ID, "commit", "-q", "-m", message)
 
     def _git(self, *args: str, check: bool = True) -> subprocess.CompletedProcess:
-        return subprocess.run(["git", *args], cwd=self.root, check=check, capture_output=True, text=True)
+        return subprocess.run(["git", *GIT_PLAIN, *args], cwd=self.root, check=check, capture_output=True, text=True,
+                              umask=0o077)
 
     def _ledger_row(self, row: dict[str, str]) -> None:
         path = self.root / "receipts" / "receipts.csv"

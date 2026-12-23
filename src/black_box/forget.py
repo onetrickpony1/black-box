@@ -29,7 +29,7 @@ from pathlib import Path
 
 from . import ahead, calendar, checks, forgotten, loose_ends, money, outbox, plans, said, texts
 from .config import Config, config_dir
-from .store import GIT_ID, NOTE_KINDS, FilingError, Store, plural
+from .store import GIT_ID, GIT_PLAIN, NOTE_KINDS, FilingError, Store, plural
 
 ASKED_AT = "WRONG_NUMBER_ASKED_AT"  # when `!forget` was sent (seconds), from wrong-number
 CHAT_FILES = "WRONG_NUMBER_FILES"  # the folder with the files sent in that chat
@@ -301,7 +301,8 @@ def _base(store: Store, start: datetime) -> str:
 
 
 def _show(store: Store, base: str, path: str) -> bytes:
-    return subprocess.run(["git", "show", f"{base}:{path}"], cwd=store.root, check=True, capture_output=True).stdout
+    return subprocess.run(["git", *GIT_PLAIN, "cat-file", "blob", f"{base}:{path}"], cwd=store.root, check=True,
+                          capture_output=True).stdout
 
 
 def _write(store: Store, path: str, data: bytes) -> None:

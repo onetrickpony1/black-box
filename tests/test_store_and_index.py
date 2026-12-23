@@ -45,6 +45,27 @@ def test_init_makes_the_skeleton_once_and_never_touches_your_edits(box):
     assert (box.root / "AGENTS.md").read_text() == "mine"
 
 
+def test_your_own_git_settings_dont_reach_the_data_folder(tmp_path, photo):
+    hooks = tmp_path / "hooks"
+    hooks.mkdir()
+    (hooks / "pre-commit").write_text("#!/bin/sh\nexit 1\n")
+    (hooks / "pre-commit").chmod(0o755)
+    (tmp_path / "home/ignored").write_text("*.jpg\n")
+    (tmp_path / "home/.gitconfig").write_text(
+        f"[core]\n\texcludesFile = {tmp_path}/home/ignored\n\thooksPath = {hooks}\n\tautocrlf = input\n"
+        "\tsafecrlf = true\n[commit]\n\tgpgsign = true\n[user]\n\tsigningkey = nobody\n[color]\n\tui = always\n")
+    box = Store(tmp_path / "box")
+    box.init()
+    path = box.file_receipt(str(photo), "Corner Cafe", "2026-12-12", 4.5).path
+    (box.root / "notes/windows.md").write_bytes(b"one\r\ntwo\r\n")
+    box.commit("by hand")
+    assert path.replace(".md", ".jpg") in box._git("ls-files").stdout
+    assert box._git("log", "-1", "--format=%s").stdout == "by hand\n"
+    box.forget(path)
+    box.unforget(path)
+    assert (box.root / path).with_suffix(".jpg").read_bytes() == photo.read_bytes()
+
+
 def test_keep_copies_into_the_inbox_by_date_and_never_overwrites(box, photo):
     when = datetime(2026, 12, 12, 21, 15, 3)
     first = box.keep([str(photo)], "save this receipt", when=when)

@@ -134,7 +134,8 @@ or in the next morning's brief, and `reopen_reminder` undoes it.
 - **The inbox is never rewritten.** Every filed note links back to its original, so black-box can reorganise
   everything later when its filing scheme changes.
 - **Plain Markdown with front matter.** You can open the folder in Obsidian and browse it without black-box.
-- **Each filing is a git commit.** "Undo that" is a revert, and nothing is ever lost.
+- **Each filing is a git commit.** "Undo that" is a revert, and nothing is ever lost. Your own git settings (an ignore file,
+  signing, hooks) don't count in the data folder: every git command there goes through `Store._git`, which sets them aside.
 - **`.index.db` and `.drive.db` can always be made again,** so they are not committed. One damaged by a power cut is started
   afresh by itself, since the chat would otherwise have no tools at all.
 - **State files are written whole:** to a copy beside them that then takes their place (`config.write_whole`), so a crash
