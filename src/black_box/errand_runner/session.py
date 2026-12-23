@@ -44,6 +44,9 @@ PASSED = ("Not asked: the check on this page has passed already, by itself. Nobo
           "Leave it alone and carry on soon, since it runs out within minutes. The last button needs the owner's yes "
           "(ask_owner kind 'approve'), with what is filled in, as always. Only if the site then says the check is "
           "missing or failed, ask again with kind 'captcha'.")
+UNSENT = ("Not asked: the question couldn't be sent to the owner, so nobody is answering it. Wait ten seconds and ask once more. "
+          "If it can't be sent then either, call finish with outcome 'needs_owner' and say what still has to be asked. "
+          "Nothing final without their yes.")
 YES_OVER = " (The yes they gave before this is over: ask_owner again before any final step.)"
 CAPTCHA_ASKS = 2  # a check the owner ticked twice for nothing refuses this browser, whoever ticks it
 REFUSED = ("This site's check doesn't accept this browser, whoever ticks the box. Don't ask again and don't look for a way round it. Call finish now with outcome 'needs_owner' and "
@@ -535,21 +538,25 @@ class Session:
                                             "asked": datetime.now().isoformat(timespec="seconds")})
         self._save()
         shown = question + (f" Or: {', '.join(others)}." if others else "")
+        sid = None
         try:
-            sid = self.channel.ask(self.folder, n, headed(self.label, shown), choices,
-                                   shot, expires=until,
-                                   link=view.url if view else "")
+            try:
+                sid = self.channel.ask(self.folder, n, headed(self.label, shown), choices,
+                                       shot, expires=until,
+                                       link=view.url if view else "")
+            except Exception as exc:  # noqa: BLE001 - the errand goes on, and hears that nobody was asked
+                return self._unsent(n, kind, question, exc)
             began = self.clock()
             if view:
                 view.lasts(limit)
             answer = wait_answer(self.folder, n, self.channel, sid, self.folder / STOP, limit, sleep=self.sleep,
                                  **({"more": _while_busy(view)} if view else {}))
             self.waited += max(0.0, self.clock() - began)
-        finally:
+        finally:  # however the wait ends: while the question stands, what the owner says is taken as its answer
+            (self.folder / QUESTION).unlink(missing_ok=True)
             if view:
                 view.stop()
         self.viewed = bool(view and view.used)
-        (self.folder / QUESTION).unlink(missing_ok=True)
         last = read_json(self.folder / ANSWER) or {}
         if answer != "stop" and last.get("n") == n and str(last.get("answer", "")).strip():
             answer = str(last["answer"]).strip()  # "wait" sent right after "yes", while the question still stood
@@ -567,6 +574,20 @@ class Session:
                                 **({"alternatives": others} if others else {})}, text, shot,
                   answer=answer)
         return Reply(text + news)
+
+    def _unsent(self, n: int, kind: str, question: str, exc: Exception) -> Reply:
+        """A question that couldn't be sent is over at once. What the owner said just then isn't its answer, but a message
+        they sent."""
+        (self.folder / QUESTION).unlink(missing_ok=True)
+        if self.asked and self.asked[-1] == kind:
+            self.asked.pop()
+        last = read_json(self.folder / ANSWER) or {}
+        said = str(last.get("answer", "")).strip() if last.get("n") == n else ""
+        text = UNSENT + (f"\n\nThe owner said meanwhile, without having seen the question: {said!r}. Follow it as part of this "
+                         "errand. It isn't a yes to anything." if said else "") + self._inbox()
+        self._save()
+        self._log("ask_owner", {"question": question, "kind": kind}, f"{type(exc).__name__}: {str(exc)[:200]}. {text}")
+        return Reply(text)
 
     def _passed(self, patience: float = 0.0) -> bool:
         """Whether the check on this page has passed already, so there is nothing for the owner to tick. Believed once a

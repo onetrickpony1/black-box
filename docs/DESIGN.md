@@ -610,16 +610,17 @@ changes nothing in what is found.
 - *Enter and space* press what has the focus, so they are judged like a click on it; Enter in a text field is a
   click on its form's first button, also when that stands elsewhere on the page. A form with one box and no button is sent
   by the browser itself: Enter there is final when the form posts, goes to an address as above, or the box is for an email
-  address, a phone number or a message, but not in a search box. Other keys are an allow-list (Tab, arrows, Escape, BackSpace...): no browser
-  shortcuts.
+  address, a phone number or a message, but not in a search box. Other keys are an allow-list (Tab,
+  arrows, Escape, BackSpace...): no browser shortcuts.
 - *Frames.* A booking form or a sign-in box is often another site's, in a frame. Marionette goes into the frame, and into one
   inside that, and what is there is held to the same rules. When it can't be read, a click, Enter or space there is a final
   step and nothing is typed. A payment frame is final whatever is in it, and a human check's isn't looked into.
 - *An approval* comes only from `ask_owner` with kind approve or choose and an answer that is a plain yes or names one
   of the choices, and nothing else. "Yes but 8pm", "yes?", "you sure" and "yes 👎" are passed on as what the owner said and
   allow nothing: beside ordinary punctuation and friendly symbols (`HARMLESS` in session.py), only a symbol from the
-  choice's own text may be in it. A no counts as one only to what can be turned down: to a question for a fact it is an answer, and
-  "No starter" can be one of the choices. A choice that begins with a no is passed on, but allows nothing final. It lets three final clicks through within 20 minutes, for this errand only.
+  choice's own text may be in it. It lets three final clicks through within 20 minutes, for this errand only.
+- *A no* counts as one only to what can be turned down: to a question for a fact it is an answer, and "No starter" can be one
+  of the choices. A choice that begins with a no is passed on, but allows nothing final.
 - *An approval ends* as soon as the errand asks the owner anything else, whatever the answer, when it reads a message from
   them, and when it types something or opens a page. A yes that comes together with a message allows nothing. The errand
   is told so each time, and it is saved at once, so a restarted session doesn't bring it back.
@@ -697,7 +698,7 @@ one, else the newest; only really different ones are asked about.
 
 **Talking to it.** Anything the owner says about a running errand ("make it 8pm instead", "yes, enter my number and
 carry on") goes to it with `tell_errand`, which adds a line to `messages.jsonl` in its folder (or answers the open
-question, if there is one). The tools server adds unread lines to the end of its next tool reply, and `finish` won't
+question, if there is one: a question that couldn't be sent is closed at once, and the errand is told). The tools server adds unread lines to the end of its next tool reply, and `finish` won't
 end the errand over an unread one. A message is never a yes to a final step: that still goes through `ask_owner`. It
 ends a yes given before it.
 After an errand ends, `follow_up_errand` starts a new one that is told what the last did (its request, outcome,

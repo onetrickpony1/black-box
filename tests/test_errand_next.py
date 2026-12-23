@@ -497,6 +497,13 @@ def test_a_name_isnt_said_twice():
     assert ch.headed("Umi", "Akira is closed.") == "Umi: Akira is closed." and ch.headed("", "Hello") == "Hello"
 
 
+def test_a_question_that_couldnt_be_sent_isnt_sent_later(store, phone, tmp_path, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(phone, "say", lambda *a: (_ for _ in ()).throw(OSError("no room")))
+    with pytest.raises(OSError):
+        phone.ask(store.root / "errands" / "one", 1, "Send it?", [], None, datetime.now() + timedelta(hours=1))
+    assert suggestions.pending(store) == []
+
+
 def test_an_open_question_isnt_asked_as_yes_or_no(store, phone):  # noqa: F811
     folder = errand(store, name="Shoes")
     for kind, tail in (("info", "."), ("approve", ". (yes / no)")):

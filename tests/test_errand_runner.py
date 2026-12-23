@@ -1509,10 +1509,49 @@ def test_a_yes_is_over_on_disk_before_the_question_goes_out(store):
     s.approvals.grant("Book it?", "yes", s.clock())
     s._save()
     s.channel.ask = lambda *a, **kw: (_ for _ in ()).throw(OSError("no room"))
-    with pytest.raises(OSError):
-        s.ask_owner("Shall I confirm the booking?", "approve")
+    assert "couldn't be sent" in s.ask_owner("Shall I confirm the booking?", "approve").text
     again, d = session(folder, {(1, 1): CONFIRM})
     assert "Refused" in again.click(1, 1, "Confirm booking", commits=True).text and d.done == []
+
+
+def test_after_a_question_that_couldnt_be_sent_the_owner_still_reaches_the_errand(store):
+    folder = errand(store)
+    (folder / STATUS).write_text(json.dumps({"state": "running", "pid": os.getpid()}))
+    s, _ = session(folder)
+    s.channel.ask = lambda *a, **kw: (_ for _ in ()).throw(OSError("no room"))
+    assert "ask once more" in s.ask_owner("Table for 4 at 19:00. Book it?", "approve").text
+    assert not (folder / QUESTION).exists() and s.asked == []
+    assert "waiting_for_answer" not in chat.status(store)["errand"]
+    chat.tell(store, "make it 8pm")
+    assert "make it 8pm" in s.scroll().text
+    del s.channel.ask  # it works again
+    answer_when_asked(folder, "yes")
+    assert "said yes" in s.ask_owner("Table for 4 at 20:00. Book it?", "approve").text
+
+
+def test_what_the_owner_says_as_a_question_fails_is_passed_on_and_is_no_yes(store):
+    folder = errand(store)
+    (folder / STATUS).write_text(json.dumps({"state": "running", "pid": os.getpid()}))
+    s, d = session(folder, {(1, 1): CONFIRM})
+
+    def ask(*args, **kw):
+        chat.tell(store, "yes")
+        raise OSError("no room")
+    s.channel.ask = ask
+    told = s.ask_owner("Table for 4 at 19:00. Book it?", "approve").text
+    assert "'yes'" in told and "isn't a yes to anything" in told
+    assert "Refused" in s.click(1, 1, "Confirm booking", commits=True).text and d.done == []
+
+
+def test_a_wait_that_breaks_off_leaves_no_open_question(store, monkeypatch):
+    from black_box.errand_runner import session as module
+
+    folder = errand(store)
+    s, _ = session(folder)
+    monkeypatch.setattr(module, "wait_answer", lambda *a, **kw: (_ for _ in ()).throw(OSError("no room")))
+    with pytest.raises(OSError):
+        s.ask_owner("Table for 4 at 19:00. Book it?", "approve")
+    assert not (folder / QUESTION).exists()
 
 
 @pytest.mark.parametrize("step", [lambda s: s.scroll(), lambda s: s.wait(1), lambda s: s.screenshot(),

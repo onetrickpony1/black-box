@@ -7,6 +7,7 @@ comes through `errand_answer`, or shows as the suggestion being declined.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import shutil
@@ -151,7 +152,12 @@ class LiveChannel(Channel):
         if item is None:
             self.say(text, image)
             return ""
-        suggestions.push_new(store, lambda t: self.say(t, image), only=item["id"])
+        try:
+            suggestions.push_new(store, lambda t: self.say(t, image), only=item["id"])
+        except Exception:
+            with contextlib.suppress(Exception):  # nobody will wait for it, so it isn't sent later either
+                self.close(item["id"])
+            raise
         return item["id"]
 
     def _clock(self, when: datetime) -> str:
