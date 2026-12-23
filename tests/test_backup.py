@@ -14,6 +14,12 @@ from black_box.schedule import Schedule
 from black_box.store import Store
 
 
+@pytest.fixture(autouse=True)
+def gpg_home(short_folder, monkeypatch):
+    """Where gpg's agent puts its socket."""
+    monkeypatch.setenv("GNUPGHOME", str(short_folder))
+
+
 @pytest.mark.skipif(shutil.which("gpg") is None, reason="gpg isn't installed")
 def test_a_backup_restores_and_only_the_newest_are_kept(tmp_path):
     store = Store(tmp_path / "box")

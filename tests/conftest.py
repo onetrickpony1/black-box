@@ -118,6 +118,26 @@ def healthy_computer(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def never_off(monkeypatch):
+    """The computer's own clocks, the same everywhere: it has been on since the test began, however the test moves the time of day."""
+    from black_box import silence
+
+    monkeypatch.setattr(silence, "clocks", lambda: ("this start", 1.0, 1.0))
+
+
+@pytest.fixture
+def short_folder():
+    """A folder with a short path: a socket's may have 104 characters on macOS, and tmp_path there is longer."""
+    import shutil
+    import tempfile
+    from pathlib import Path
+
+    folder = Path(tempfile.mkdtemp(dir="/tmp" if os.path.isdir("/tmp") else None))
+    yield folder
+    shutil.rmtree(folder, ignore_errors=True)
+
+
+@pytest.fixture(autouse=True)
 def jobs_known_for_ages(tmp_path, own_config):
     """tick.json as on a computer the tick has run on for a long time: every job known since 2000, so a test's
     first tick runs what is due then. (A job never seen before starts from its next time instead.)"""

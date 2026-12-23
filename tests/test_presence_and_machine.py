@@ -218,13 +218,13 @@ def test_the_connection_ticks_while_nothing_happens():
     a.close()
 
 
-def test_the_connection_closes_its_socket(tmp_path):
+def test_the_connection_closes_its_socket(short_folder):
     import socket
 
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    server.bind(str(tmp_path / "wayland-test"))
+    server.bind(str(short_folder / "wayland-test"))
     server.listen(1)
-    with presence.Connection(str(tmp_path / "wayland-test")) as conn:
+    with presence.Connection(str(short_folder / "wayland-test")) as conn:
         assert conn.sock.fileno() >= 0
     assert conn.sock.fileno() == -1
     server.close()
