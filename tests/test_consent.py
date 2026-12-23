@@ -1,10 +1,11 @@
 """Which words of the owner's send an email or a Signal message, and which one."""
 
+import json
 from datetime import datetime, timedelta
 
 import pytest
 
-from black_box import consent, said, suggestions
+from black_box import consent, posted, said, suggestions
 from black_box.store import FilingError, Store
 
 NOW = datetime(2026, 12, 23, 10, 0)
@@ -69,6 +70,37 @@ def test_a_plain_yes_is_enough_with_one_waiting(store, text):
     "yes and remind me to call the bank, but make it 5pm"])
 def test_something_else_is_no_yes(store, text):
     assert not sends(store, email(store, JANE), text)
+
+
+def waited(text, at):
+    """A message as wrong-number hands it over when it waited behind the chat's turn."""
+    return f"[The user sent a message at {at.astimezone().isoformat(timespec='milliseconds')} and it waited until now. It follows.]\n{text}"
+
+
+def test_a_yes_from_before_the_question_is_none_however_late_the_chat_gets_it(store):
+    now = datetime.now()
+    item = email(store, JANE, at=now - timedelta(minutes=2))
+    posted.hook(json.dumps({"session_id": "s", "prompt": waited("yes", now - timedelta(minutes=3))}))
+    with pytest.raises(FilingError, match="hasn't written since"):
+        consent.check(store, item)
+    posted.hook(json.dumps({"session_id": "s", "prompt": waited("Yes!", now - timedelta(minutes=1))}))  # behind the same turn, but after it
+    consent.check(store, item)
+    assert [m["text"] for m in said._read()["heard"]] == ["yes", "Yes!"]
+
+
+def test_a_yes_without_the_line_with_its_time_counts_as_before(store):  # it didn't wait, or an older wrong-number
+    item = email(store, JANE, at=datetime.now() - timedelta(minutes=2))
+    posted.hook(json.dumps({"session_id": "s", "prompt": "yes"}))
+    consent.check(store, item)
+
+
+def test_the_time_a_message_came_is_never_later_than_now_or_before_the_one_before_it(store):
+    now = datetime.now()
+    said.heard("one", now - timedelta(minutes=5))
+    said.heard("two", now, came=now - timedelta(days=30))
+    said.heard("three", now, came=now + timedelta(days=30))
+    at = [datetime.fromisoformat(m["at"]) for m in said._read()["heard"]]
+    assert at == [now - timedelta(minutes=5)] * 2 + [now]
 
 
 def test_a_no_after_a_yes_stands_and_a_yes_after_a_no_counts(store):

@@ -355,8 +355,10 @@ login before saving it.
   follow, when nothing in it can be about what is sent. A "no", "wait" or change after a yes stops it.
   What counts is what was waiting when it was written, so one "yes" never sends two: with several it has to name one by its
   person, address or subject, be a reply to its question, or say both or all. Another offer posted after the question counts
-  as waiting too. Otherwise nothing is sent and the chat is told what to ask. Not covered: a message that waited in the
-  chat's queue is noted when Claude gets to it, so a "yes" written just before a question can look newer than it.
+  as waiting too. Otherwise nothing is sent and the chat is told what to ask. A message
+  that waited behind the chat's turn counts from when it came: wrong-number puts that time in a line before it, and the hook
+  takes the line off (`context.came`). A wrong-number from before 24 December 2026 doesn't, and then a "yes" written just before a
+  question can look newer than it. Also not covered: a message held up on its way to this computer counts from when it got here.
 - **Reading an email in full.** `read_email` finds the message the same way (for mail filed before Message-IDs
   were kept, by matching the record id against the inbox on its day), fetches up to 2 MB of it with `BODY.PEEK`,
   and hands the chat its text (up to 20,000 characters) and its attachments' names. Links become site names and

@@ -38,6 +38,8 @@ husband partner boyfriend girlfriend friend boss""".split())
 LINKS = re.compile(r"(?:\b(?:Photo|Receipt|File): )?(?:!?\[\[[^\]]*\]\]|\b(?:inbox|receipts|docs)/\S+(?: \S+)*?"
                    r"\.(?:md|jpe?g|png|heic|webp|pdf|ogg)\b\.?)")
 BRIDGE = re.compile(r"\[The user (?:sent an? |is replying to )[^\n«]*(?:«[^»]*»)?\]?")
+# the line wrong-number puts before a message that waited behind the chat's turn (one from before 24 Dec 2026 puts none)
+CAME = re.compile(r"^\[The user sent a message at (\S+) and it waited until now\. It follows\.\](?:\n|$)", re.M)
 CAPTION = re.compile(r"^Caption sent with it \([^\n]*?\): (\".*\")\s*$", re.M)
 
 
@@ -48,6 +50,18 @@ def _raw(text: str) -> list[str]:
 def words(text: str) -> list[str]:
     """The words of a text, in order, without 's: "Marco's dad" and "marcos dad" are to match."""
     return re.findall(r"\w+", re.sub(r"['’]s\b", "", text.casefold()).replace("'", "").replace("’", ""))
+
+
+def came(prompt: str) -> tuple[str, datetime | None]:
+    """A message without the line that says when it came, and that time on this computer's clock. None: it didn't wait, or
+    wrong-number doesn't say. Several that were put together count from the first."""
+    times = []
+    for at in CAME.findall(prompt):
+        try:
+            times.append(datetime.fromisoformat(at).astimezone().replace(tzinfo=None))
+        except (ValueError, OverflowError, OSError):
+            continue
+    return CAME.sub("", prompt), min(times, default=None)
 
 
 def owners_words(prompt: str) -> str:

@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 
 from . import claude_up, forgotten, senses, usage
 from .config import write_whole
+from .context import came
 from .redact import redact
 from .senses import Event
 from .store import Store, front_matter, plural, read_front_matter
@@ -506,7 +507,7 @@ def _owner_text(row: dict) -> str:
         content = "\n".join(c.get("text", "") for c in content if isinstance(c, dict) and c.get("type") == "text")
     if not isinstance(content, str) or content.lstrip().startswith(("<", "[Request interrupted", "Caveat:")):
         return ""
-    text = CAPTION.sub(" ", RECORDING.sub("", VOICE.sub("", content.strip())))
+    text = CAPTION.sub(" ", RECORDING.sub("", VOICE.sub("", came(content)[0].strip())))
     text = " ".join(SENT_FILE.sub(lambda m: f"(sent {'an' if m[1][0] in 'aeiou' else 'a'} {m[1]})", text).split())
     return "" if COMMANDS.match(text) else text
 

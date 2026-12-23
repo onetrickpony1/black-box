@@ -120,15 +120,18 @@ def _save(data: dict) -> None:
     posted._write(config_dir() / FILE, json.dumps(data, indent=1, ensure_ascii=False) + "\n")
 
 
-def heard(text: str, now: datetime | None = None, after: str = "") -> None:
-    """Notes a message from the owner, and what the chat had last said before it, which it may answer."""
+def heard(text: str, now: datetime | None = None, after: str = "", came: datetime | None = None) -> None:
+    """Notes a message from the owner, and what the chat had last said before it, which it may answer. came: when it came,
+    if it waited behind the chat's turn: what was asked in between, it can't be the answer to."""
     if not text.strip():
         return
     now = now or datetime.now()
     data = _read()
     oldest = (now - posted.KEEP).isoformat()
     data["heard"] = [m for m in data["heard"] if m["at"] >= oldest][1 - KEPT:]
-    data["heard"].append({"at": now.isoformat(), "text": redact(text)[:CHARS],
+    # never before the message before it, whatever the line says: they are kept in order
+    at = min(now.isoformat(), max([came.isoformat(), *(m["at"] for m in data["heard"][-1:])])) if came else now.isoformat()
+    data["heard"].append({"at": at, "text": redact(text)[:CHARS],
                           **({"after": redact(after)[-CHARS:]} if after else {})})
     for key in ("made", "asked"):
         data[key] = {k: v for k, v in data[key].items() if str(v) >= oldest}

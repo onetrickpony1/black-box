@@ -65,9 +65,10 @@ def test_files_and_voice_messages_read_as_what_they_were(store):
                         'Saved at /tmp/a.jpeg]\nCaption sent with it (the user\'s words): Lunch with Sam'),
          (at(10), "[Voice message, transcribed on this computer]\nI found my scarf.\n\n(The recording is saved at "
                   "/tmp/a.ogg. Reply as usual.)"),
+         (at(10, 30), "[The user sent a message at 2026-12-14T10:29:00+01:00 and it waited until now. It follows.]\nAnd my hat."),
          (at(11), "<system-note>nothing</system-note>"), (at(12), "my password is hunter2secret99"))
-    first, second, third = diarist._messages(store, DAY)
-    assert first == "09:00 (sent an image) Lunch with Sam" and second == "10:00 I found my scarf."
+    first, second, waited, third = diarist._messages(store, DAY)
+    assert first == "09:00 (sent an image) Lunch with Sam" and second == "10:00 I found my scarf." and waited == "10:30 And my hat."
     assert "hunter2" not in third
 
 

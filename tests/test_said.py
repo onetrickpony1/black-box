@@ -1,7 +1,7 @@
 """A reminder is ticked off only for what the owner really said about it, and a wrong one is seen and undone."""
 
 import json
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -125,6 +125,24 @@ def test_yes_to_a_question_that_names_it(sched, tmp_path, question, answer, fits
     else:
         with pytest.raises(FilingError):
             sched.finish(app["id"], said=answer)
+
+
+def test_a_yes_that_waited_answers_what_was_asked_before_it_came(sched, tmp_path):
+    _, app = two(sched)
+    now, log = datetime.now(), tmp_path / "chat.jsonl"
+
+    def said_at(minutes, text):
+        at = (now - timedelta(minutes=minutes)).astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+        return json.dumps({"type": "assistant", "timestamp": at, "message": {"content": [{"type": "text", "text": text}]}})
+
+    log.write_text(said_at(9, "Shall I look up the weather?") + "\n"
+                   + said_at(2, "Did you set up the app password for harbourmail too?"))
+    came = (now - timedelta(minutes=5)).astimezone().isoformat()
+    yes = f"[The user sent a message at {came} and it waited until now. It follows.]\nyes"
+    posted.hook(json.dumps({"session_id": "s", "prompt": yes, "transcript_path": str(log)}))
+    assert said._read()["heard"][-1]["after"] == "Shall I look up the weather?"
+    with pytest.raises(FilingError):
+        sched.finish(app["id"], said="yes")
 
 
 @pytest.mark.parametrize("words, which", [

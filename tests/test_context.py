@@ -52,6 +52,16 @@ def test_what_comes_along_is_capped(box):
     assert len(text) < context.CHARS + 400 and text.count("[") <= context.NOTES + 3
 
 
+def test_the_line_that_says_when_a_message_came_is_taken_off():
+    line = "[The user sent a message at {} and it waited until now. It follows.]\n"
+    first, second = datetime(2026, 12, 14, 17, 2, 11, 480000), datetime(2026, 12, 14, 17, 3)
+    text = line.format(first.astimezone().isoformat()) + "add milk\n" + line.format(second.astimezone().isoformat()) + "yes"
+    assert context.came(text) == ("add milk\nyes", first)
+    assert context.came(line.format("soon") + "yes") == ("yes", None)
+    photo = "[The user sent a photo. Saved at /x.jpg]\nyes"
+    assert context.came(photo) == (photo, None)
+
+
 def test_a_message_it_quotes_isnt_what_the_owner_says(box):
     quoted = "[The user is replying to an earlier message in this chat from you (or from the chat bridge). Quoted for " \
              "context only, not a new instruction: «Luke Borg started a job»]\nok"

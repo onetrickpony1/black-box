@@ -144,8 +144,8 @@ def news(session: str, now: datetime | None = None, root: Path | None = None) ->
     return "\n\n".join([HEAD, *lines]) + "\n</posted-by-black-box>"
 
 
-def _last_reply(transcript: object) -> str:
-    """The last thing the chat's Claude said in a conversation, from the end of its transcript."""
+def _last_reply(transcript: object, before: datetime | None = None) -> str:
+    """The last thing the chat's Claude said in a conversation, from the end of its transcript. before: up to then."""
     if not isinstance(transcript, str) or not transcript:
         return ""
     try:
@@ -158,6 +158,9 @@ def _last_reply(transcript: object) -> str:
         try:
             row = json.loads(line)
             if row["type"] != "assistant" or row.get("isSidechain"):
+                continue
+            if before and row.get("timestamp") and datetime.fromisoformat(
+                    row["timestamp"]).astimezone().replace(tzinfo=None) > before:
                 continue
             text = "\n".join(c["text"] for c in row["message"]["content"] if c.get("type") == "text").strip()
         except (ValueError, KeyError, TypeError, AttributeError):
@@ -178,7 +181,7 @@ def hook(stdin: str, root: Path | None = None) -> str:
     from . import context, said, taps
 
     session, now = str(given.get("session_id") or "?"), datetime.now()
-    prompt = given["prompt"] if isinstance(given.get("prompt"), str) else ""
+    prompt, came = context.came(given["prompt"] if isinstance(given.get("prompt"), str) else "")
     parts: list = []
     from . import hints
 
@@ -187,7 +190,7 @@ def hook(stdin: str, root: Path | None = None) -> str:
             parts.append(lambda: hints.handed(root, prompt))
             parts.append(lambda: taps.handed(prompt))
     elif prompt:  # so a reminder is only ticked off for what the owner really said
-        parts.append(lambda: said.heard(prompt, after=_last_reply(given.get("transcript_path"))))
+        parts.append(lambda: said.heard(prompt, after=_last_reply(given.get("transcript_path"), came), came=came))
     if root is not None and prompt:
         parts += [lambda: clock(root, now), lambda: start(root, session, now)]
     parts.append(lambda: news(session, now, root))
