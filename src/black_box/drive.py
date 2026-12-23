@@ -9,6 +9,8 @@ The drive is a network mount: listing a folder is slow and reading a file downlo
 2. **Reading.** Documents up to `MAX_BYTES` have their text extracted once, and again only when they change.
    Everything else (videos, archives, game saves) stays in the catalogue only.
 
+The mount can be away for days, or hang. Then nothing is listed, read or forgotten, and no document is given up on.
+
 `Diary` and `Obsidian` go first in both, since they say the most about you. All of it is kept in `.drive.db` in
 the data folder, which is not committed: it can be rebuilt, and holds far more than the notes.
 """
@@ -18,7 +20,9 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
+import sys
 import time
 import zipfile
 from html import unescape
@@ -34,6 +38,7 @@ MAX_CHARS = 200_000
 RELIST_AFTER = 7 * 86400
 RELIST_REMOTE = 6 * 3600
 RETRIES = 3
+AGAIN = 7 * 86400  # documents that couldn't be opened RETRIES times get another go this often
 PRIORITY = ("Diary", "Obsidian", "Documents", "Important Documents", "Travel Documents", "Thesis", "University")
 PLAIN = {".md", ".txt", ".csv", ".json", ".tex", ".org", ".rst", ".log", ".yaml", ".yml", ".tsv"}
 MARKUP = {".html", ".htm", ".xml", ".rtf"}
@@ -41,6 +46,17 @@ ZIPPED = {".docx": "word/document.xml", ".odt": "content.xml", ".pptx": None, ".
 READABLE = PLAIN | MARKUP | set(ZIPPED) | {".pdf"}
 PACKAGES = {".app", ".photoslibrary", ".pages", ".numbers", ".key", ".fcpbundle", ".bundle", ".band", ".logicx"}
 SKIP_DIRS = {".git", "node_modules", ".Trash", "__pycache__", ".venv", ".cache"}
+# asked in a process of its own: on a mount that hangs, the question itself never returns
+LOOK = """
+import os, sys
+try:
+    with os.scandir(sys.argv[1]) as found:  # a hidden placeholder (.mounted) doesn't count
+        print("there" if any(not e.name.startswith(".") for e in found) else "empty")
+except (FileNotFoundError, NotADirectoryError):
+    print("missing")
+except OSError:
+    print("silent")
+"""
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS dirs(path TEXT PRIMARY KEY, listed REAL DEFAULT 0, priority INT DEFAULT 9);
 CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY, size INT, mtime REAL, ext TEXT, priority INT,
@@ -60,6 +76,7 @@ class Drive:
         self.drive = Path(drive).expanduser()
         self.remote = rclone_remote(self.drive) if remote is None else remote
         self.embedder = embedder
+        self.away = ""  # why the last session couldn't read the drive, as away() gives it
         self._matrix = None
         self._matrix_key = None
         self.db = open_cache(self.root / DB_NAME, SCHEMA)
@@ -73,13 +90,16 @@ class Drive:
 
     def run(self, seconds: float, list_share: float = 0.5) -> dict[str, int]:
         """List, then read, within `seconds`. Listing gets `list_share` of the time while folders are waiting."""
-        if not self.drive.is_dir():
+        self.away = away(self.drive, 60)
+        if self.away:
             return {"listed": 0, "read": 0, "error": 1}
         lock = _lock(self.root / ".drive.lock")
         if lock is None:
             return {"listed": 0, "read": 0, "busy": 1}  # another session is reading: it carries on alone
         start = time.monotonic()
         self.db.execute("UPDATE files SET state = '' WHERE state = 'retry'")  # last session's read errors
+        self._try_again()
+        self.db.commit()
         if self.remote:
             listed = self.list_remote()
         else:
@@ -147,8 +167,8 @@ class Drive:
                             "VALUES (?, ?, ?, ?, ?, ?)", (path, st.st_size, st.st_mtime, ext, _priority(path), state))
             if old:
                 self._drop_text(path)
-        if not entries and not self._mounted():
-            # an empty folder on a drive that isn't there (an unmounted mount point): forget nothing
+        if not seen_files and not seen_dirs and not self._mounted():
+            # nothing in a folder of a drive that isn't there (an unmounted mount point): forget nothing
             self.db.execute("UPDATE dirs SET listed = ? WHERE path = ?", (time.time() - RELIST_AFTER + 3600, rel))
             return
         # files and folders that went away from this folder
@@ -165,13 +185,9 @@ class Drive:
         self.db.execute("UPDATE dirs SET listed = ? WHERE path = ?", (time.time(), rel))
 
     def _mounted(self) -> bool:
-        """Whether the drive is really there: its folder exists and has something in it. An unmounted mount point
-        is an empty folder, and treating that as "everything was deleted" would throw away the whole catalogue."""
-        try:
-            with os.scandir(self.drive) as it:  # a hidden placeholder (.mounted) doesn't count
-                return any(not entry.name.startswith(".") for entry in it)
-        except OSError:
-            return False
+        """Whether the drive is really there. An unmounted mount point is an empty folder, and treating that as
+        "everything was deleted" would throw away the whole catalogue."""
+        return not away(self.drive, 60)
 
     def _drop_text(self, path: str) -> None:
         """A file's text and its meaning-search vectors."""
@@ -247,23 +263,39 @@ class Drive:
 
     # reading
 
+    def _try_again(self) -> None:
+        """Documents that were given up on because they couldn't be opened wait to be read again, every AGAIN."""
+        last = float(self._meta("tried_again") or 0)
+        if time.time() - last < AGAIN:
+            return
+        self.db.execute("UPDATE files SET state = '', note = '' WHERE state = 'fail' AND (note GLOB '[0-9]: *' "
+                        "OR note LIKE ?)", ("Command '['pdftotext'%",))
+        if not last:  # before this was kept, a PDF on a drive that was away counted as one without text
+            self.db.execute("UPDATE files SET state = '' WHERE state = 'empty' AND ext = '.pdf'")
+        self._meta("tried_again", str(time.time()))
+
     def read_some(self, deadline: float) -> int:
         done = 0
+        # without pdftotext these wait until it is installed
+        which = "" if shutil.which("pdftotext") else "AND ext NOT IN ('.pdf', '.pages') "
         while time.monotonic() < deadline:
-            row = self.db.execute("SELECT path, ext FROM files WHERE state = '' ORDER BY priority, mtime DESC "
-                                  "LIMIT 1").fetchone()
+            row = self.db.execute("SELECT path, ext FROM files WHERE state = '' " + which
+                                  + "ORDER BY priority, mtime DESC LIMIT 1").fetchone()
             if row is None:
                 break
             path, ext = row
             try:
                 text = extract(self.drive / path, ext)
                 state, note = ("done", "") if text.strip() else ("empty", "")
-            except OSError as exc:  # the mount had a hiccup: try again next session, up to RETRIES times
+            except (OSError, subprocess.TimeoutExpired) as exc:  # the mount had a hiccup: try again next session, up to RETRIES times
                 tries = self.db.execute("SELECT note FROM files WHERE path = ?", (path,)).fetchone()[0] or ""
                 count = int(tries.split(":", 1)[0]) + 1 if re.match(r"\d+:", tries) else 1
                 text, state, note = "", "retry" if count < RETRIES else "fail", f"{count}: {str(exc)[:180]}"
             except Exception as exc:  # noqa: BLE001 - a broken file must never stop the rest
                 text, state, note = "", "fail", str(exc)[:200]
+            if state != "done" and (gone := away(self.drive, 60)):
+                self.away = gone
+                break  # the drive went away, which says nothing about this document: it waits
             if text.strip():
                 body = redact(text[:MAX_CHARS])
                 self.db.execute("DELETE FROM text WHERE path = ?", (path,))
@@ -373,6 +405,10 @@ def extract(path: Path, ext: str) -> str:
     if ext == ".pdf":
         out = subprocess.run(["pdftotext", "-l", "60", "-q", str(path), "-"], capture_output=True, text=True,
                              timeout=90, check=False)
+        if not out.stdout.strip():  # a scan, or a file it couldn't read, which it doesn't tell apart: this raises then
+            with path.open("rb") as f:
+                while f.read(1 << 20):
+                    pass
         return out.stdout
     if ext == ".pages":  # Apple's own format: only the PDF preview some versions keep inside can be read
         with zipfile.ZipFile(path) as z:
@@ -391,6 +427,28 @@ def extract(path: Path, ext: str) -> str:
                                                              if re.match(r"ppt/slides/slide\d+\.xml$", n))
             return "\n".join(_strip_tags(z.read(n).decode("utf-8", "replace")) for n in names if n in z.namelist())
     return ""
+
+
+def away(folder: Path, wait: float = 10) -> str:
+    """Why there is no drive to read at `folder`: it is "missing", "empty" (as a mount point is when nothing is mounted),
+    or "silent" (it gives an error, or no answer within `wait` seconds). "" when it is there."""
+    said = _ask(LOOK, folder, wait)
+    return "" if said == "there" else said or "silent"
+
+
+def _ask(code: str, folder: Path, wait: float) -> str:
+    """What a few lines of Python print about a folder, or "" when that takes longer than `wait` seconds."""
+    asked = subprocess.Popen([sys.executable, "-I", "-S", "-X", "utf8", "-c", code, str(folder)],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        return os.fsdecode(asked.communicate(timeout=wait)[0]).strip()
+    except subprocess.TimeoutExpired:
+        asked.kill()
+        try:
+            asked.wait(1)  # one stuck in the mount can't even be killed: leave it
+        except subprocess.TimeoutExpired:
+            pass
+        return ""
 
 
 def _lock(path: Path):
@@ -414,15 +472,18 @@ def _lock(path: Path):
 def rclone_remote(folder: Path) -> str:
     """The rclone remote mounted at `folder` ("iclouddrive:"), or "" when it isn't an rclone mount."""
     try:
-        mounts = Path("/proc/mounts").read_text(encoding="utf-8")
+        table = Path("/proc/mounts").read_text(encoding="utf-8")
     except OSError:
         return ""
-    target = str(folder.expanduser().resolve())
-    for line in mounts.splitlines():
+    mounts = {}
+    for line in table.splitlines():
         parts = line.split()
-        if len(parts) >= 3 and parts[2] == "fuse.rclone" and parts[1].replace("\\040", " ") == target:
-            return parts[0] if parts[0].endswith(":") or ":" in parts[0] else parts[0] + ":"
-    return ""
+        if len(parts) >= 3 and parts[2] == "fuse.rclone":
+            mounts[parts[1].replace("\\040", " ")] = parts[0] if ":" in parts[0] else parts[0] + ":"
+    target = os.path.abspath(folder.expanduser())
+    if mounts and target not in mounts:  # through a link, perhaps. Following one can hang, as the mount itself can
+        target = _ask("import os, sys\nprint(os.path.realpath(sys.argv[1]))", Path(target), 10)
+    return mounts.get(target, "")
 
 
 def _strip_tags(xml: str) -> str:

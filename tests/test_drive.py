@@ -1,8 +1,12 @@
 """The drive is read in sessions that carry on, documents' text becomes searchable, and changes are picked up."""
 
 import os
+import subprocess
+import time
 import zipfile
+from pathlib import Path
 
+from black_box import drive as module
 from black_box.drive import Drive, extract
 
 
@@ -139,6 +143,163 @@ def test_a_read_error_is_tried_again_and_a_broken_file_is_not(tmp_path, monkeypa
     assert dict(drive.db.execute("SELECT path, state FROM files"))["notes.txt"] == "retry"
     drive.run(30)
     assert dict(drive.db.execute("SELECT path, state FROM files"))["notes.txt"] == "done"
+
+
+def states(drive):
+    return dict(drive.db.execute("SELECT path, state FROM files"))
+
+
+def with_a_pdf(root, monkeypatch, text="Kiln rental agreement"):
+    """A PDF on the drive and a stand-in for pdftotext, which prints nothing for a file it can't open."""
+    (root / "kiln.pdf").write_text(text)
+    tool = root.parent / "shims" / "pdftotext"
+    tool.write_text('#!/bin/sh\ncat "$4" 2>/dev/null\n')
+    tool.chmod(0o755)
+    monkeypatch.setenv("PATH", os.pathsep.join([str(tool.parent), "/usr/bin", "/bin"]))
+    return tool
+
+
+def test_documents_wait_while_the_drive_is_away(tmp_path, monkeypatch):
+    box = tmp_path / "box"
+    box.mkdir()
+    root = make_drive(tmp_path)
+    with_a_pdf(root, monkeypatch)
+    drive = Drive(box, root, remote="")
+    drive.list_some(deadline=time.monotonic() + 30)
+    for why in ("empty", "missing"):
+        root.rename(tmp_path / "elsewhere")
+        if why == "empty":
+            root.mkdir()
+            (root / ".mounted").touch()  # a placeholder isn't the drive
+        for _ in range(4):
+            assert drive.run(30) == {"listed": 0, "read": 0, "error": 1}
+        assert drive.stats()["documents_waiting"] == 4 and drive.stats()["failed"] == 0 and drive.away == why
+        if why == "empty":
+            (root / ".mounted").unlink()
+            root.rmdir()
+        (tmp_path / "elsewhere").rename(root)
+    assert drive.run(30)["read"] == 4 and drive.away == ""
+    assert drive.search("gardens") and drive.search("kiln")
+
+
+def test_a_drive_that_goes_away_during_a_session_costs_no_document_a_try(tmp_path, monkeypatch):
+    box = tmp_path / "box"
+    box.mkdir()
+    root = make_drive(tmp_path)
+    with_a_pdf(root, monkeypatch)
+    drive = Drive(box, root, remote="")
+    deadline = time.monotonic() + 30
+    drive.list_some(deadline)
+    root.rename(tmp_path / "elsewhere")
+    root.mkdir()
+    for only in ("%.md", "%.pdf"):  # one that gives an error, and one pdftotext says nothing about
+        drive.db.execute("UPDATE files SET state = 'later' WHERE state = '' AND path NOT LIKE ?", (only,))
+        assert drive.read_some(deadline) == 0 and drive.stats()["documents_waiting"] == 1
+        drive.db.execute("UPDATE files SET state = '' WHERE state = 'later'")
+    assert drive.away == "empty"
+
+
+def test_an_unmounted_drive_with_a_placeholder_in_it_forgets_nothing(tmp_path):
+    box = tmp_path / "box"
+    box.mkdir()
+    root = make_drive(tmp_path)
+    drive = Drive(box, root, remote="")
+    drive.run(30)
+    root.rename(tmp_path / "elsewhere")
+    root.mkdir()
+    (root / ".mounted").touch()
+    drive.db.execute("UPDATE dirs SET listed = 1")
+    drive.list_some(time.monotonic() + 30)  # it went away as the session began
+    assert drive.stats()["files"] == 4
+
+
+def test_a_drive_that_hangs_is_away_and_holds_nothing_up(tmp_path, monkeypatch):
+    root = make_drive(tmp_path)
+    monkeypatch.setattr(module, "LOOK", "import time\ntime.sleep(60)")
+    start = time.monotonic()
+    assert module.away(root, 0.3) == "silent" and time.monotonic() - start < 10
+
+
+def test_an_rclone_mount_is_known_without_touching_it(tmp_path, monkeypatch):
+    root = tmp_path / "My drive"
+    root.mkdir()
+    (tmp_path / "link").symlink_to(root)
+    line = f"cloud: {tmp_path}/My\\040drive fuse.rclone rw 0 0\n"
+    monkeypatch.setattr(Path, "read_text", lambda self, **kw: line)
+    assert module.rclone_remote(tmp_path / "link") == "cloud:"
+    assert module.rclone_remote(tmp_path) == ""
+
+    def hangs(*args, **kwargs):
+        raise AssertionError("the mount was asked something")
+
+    for name in ("lstat", "stat"):
+        monkeypatch.setattr(module.os, name, hangs)
+    try:
+        found = module.rclone_remote(root)
+    finally:
+        monkeypatch.undo()
+    assert found == "cloud:"
+
+
+def test_documents_given_up_on_get_another_chance(tmp_path, monkeypatch):
+    box = tmp_path / "box"
+    box.mkdir()
+    root = make_drive(tmp_path)
+    with_a_pdf(root, monkeypatch)
+    (root / "bad.docx").write_bytes(b"not a zip")
+    drive = Drive(box, root, remote="")
+    drive.run(30)
+    # as days without the drive left them before
+    drive.db.execute("DELETE FROM meta WHERE key = 'tried_again'")
+    drive.db.execute("DELETE FROM text")
+    drive.db.execute("UPDATE files SET state = 'fail', note = '3: No such file or directory' WHERE path = 'notes.txt'")
+    drive.db.execute("UPDATE files SET state = 'empty' WHERE path = 'kiln.pdf'")
+    drive.db.execute("UPDATE files SET note = 'left alone' WHERE path = 'bad.docx'")
+    drive.db.commit()
+    drive.run(30)
+    assert drive.search("router") and drive.search("kiln")
+    assert drive.db.execute("SELECT state, note FROM files WHERE path = 'bad.docx'").fetchone() == ("fail", "left alone")
+
+    drive.db.execute("UPDATE files SET state = 'fail', note = '3: Input/output error' WHERE path = 'notes.txt'")
+    drive.run(30)
+    assert states(drive)["notes.txt"] == "fail"  # not every hour
+    drive.db.execute("UPDATE meta SET value = '1000' WHERE key = 'tried_again'")
+    drive.run(30)
+    assert states(drive)["notes.txt"] == "done"  # but in a week
+
+
+def test_pdfs_wait_for_pdftotext(tmp_path, monkeypatch):
+    box = tmp_path / "box"
+    box.mkdir()
+    root = make_drive(tmp_path)
+    with_a_pdf(root, monkeypatch)
+    there = os.environ["PATH"]
+    monkeypatch.setenv("PATH", str(tmp_path / "nothing"))
+    drive = Drive(box, root, remote="")
+    for _ in range(4):
+        drive.run(30)
+    assert states(drive)["kiln.pdf"] == "" and drive.stats()["documents_read"] == 3
+    monkeypatch.setenv("PATH", there)
+    drive.run(30)
+    assert drive.search("kiln")
+
+
+def test_a_scan_is_read_once_and_a_slow_pdf_is_tried_again(tmp_path, monkeypatch):
+    box = tmp_path / "box"
+    box.mkdir()
+    root = make_drive(tmp_path)
+    with_a_pdf(root, monkeypatch, text="")
+    drive = Drive(box, root, remote="")
+    drive.run(30)
+    assert states(drive)["kiln.pdf"] == "empty" and drive.run(30)["read"] == 0
+
+    def slow(path, ext):
+        raise subprocess.TimeoutExpired(["pdftotext", str(path)], 90)
+
+    monkeypatch.setattr(module, "extract", slow)
+    drive.db.execute("UPDATE files SET state = '' WHERE path = 'kiln.pdf'")
+    drive.run(30)
+    assert states(drive)["kiln.pdf"] == "retry"
 
 
 def test_a_deleted_folder_leaves_search_and_the_catalogue(tmp_path):

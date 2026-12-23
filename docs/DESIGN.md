@@ -249,6 +249,12 @@ videos and archives. So it works in two layers:
    Photos, videos, audio and archives stay in the catalogue only.
 
 The first pass is slow and runs in the background, ten minutes each hour. After that each session only reads what changed.
+
+The drive can be away for days, or hang. A mount that is missing, empty (as its folder is when nothing is mounted), or gives
+no answer is never taken for deleted files, and nothing is read then: the documents wait until it is back. The question is
+asked in a process of its own, with a time limit, since on a mount that hangs it never returns. A document that can't be opened
+while the drive is there gets three tries, and three more each week. Without `pdftotext`, PDFs wait until it is installed.
+
 The catalogue, the extracted text and its embeddings are in `.drive.db`.
 
 ## Mail
