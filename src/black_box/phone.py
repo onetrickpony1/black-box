@@ -35,6 +35,9 @@ DOCUMENTS = PICTURES | {".pdf", ".doc", ".docx", ".odt", ".rtf", ".txt", ".md", 
                         ".odp", ".ics", ".vcf", ".eml", ".epub", ".zip", ".pkpass", ".mp3", ".m4a", ".ogg", ".mp4", ".mov"}
 TEXT = {"", ".txt", ".md", ".csv", ".tsv", ".json", ".xml", ".html", ".htm", ".yaml", ".yml", ".toml", ".ini", ".conf", ".cfg", ".log",
         ".rtf", ".sh", ".py", ".js", ".sql", ".properties"}
+# in files that aren't in TEXT but read as text (a calendar file, a contact, an email): links and encoded pictures hold no
+# password that a person wrote down, but look like keys
+CODED = re.compile(r"https?://[^\s<>\"]+|[A-Za-z0-9+/]{60,}={0,2}(?:\n[ \t]?[A-Za-z0-9+/]+={0,2}(?=\n|$))*")
 KEY_FILES = {".pem", ".key", ".p12", ".pfx", ".kdbx", ".kdb", ".gpg", ".pgp", ".asc", ".age", ".ovpn", ".env", ".jks", ".keystore", ".ppk",
              ".agilekeychain", ".1pux", ".sqlite", ".db"}
 SECRET = re.compile(r"""(?ix)(?<![a-z])(?: passwords? | passwd | passphrases? | passcodes? | logins | credentials? | creds | secrets
@@ -127,30 +130,44 @@ def _theirs(file: Path, root: Path, places: list[Path], never: list[Path]) -> bo
 
 def _secret(file: Path, looked_through: bool = False) -> bool:
     """looked_through: what black-box wrote itself had its secrets taken out then."""
-    from .redact import redact
-
     try:
         with file.open("rb") as fh:
             start = fh.read(TEXT_BYTES)
     except OSError as exc:
         raise FilingError(f"{file.name} can't be read: {exc.strerror}") from None
-    if file.suffix.lower() in KEY_FILES and not (file.suffix.lower() == ".key" and start[:2] == b"PK"):  # Keynote's is a zip
+    return any(SECRET.search(p) for p in file.parts[-2:]) or _holds_secret(file.name, start, looked_through)
+
+
+def _holds_secret(name: str, start: bytes, looked_through: bool = False) -> bool:
+    """Whether a file called this is a key, or has a password or a key in what it begins with."""
+    from .redact import redact, text_of
+
+    suffix = Path(name).suffix.lower()
+    if suffix in KEY_FILES and not (suffix == ".key" and start[:2] == b"PK"):  # Keynote's is a zip
         return True
-    if re.search(rb"PRIVATE KEY(?: BLOCK)?-----", start) or any(SECRET.search(p) for p in file.parts[-2:]):
+    if re.search(rb"PRIVATE KEY(?: BLOCK)?-----", start):
         return True
-    if looked_through or file.suffix.lower() not in TEXT:
+    if looked_through:
         return False
-    text = start.decode("utf-8", "replace")
-    return redact(text) != text
+    text = text_of(start)
+    if suffix in TEXT:
+        text = text if text is not None else start.decode("utf-8", "replace")
+    elif text is None or start.startswith(b"%PDF"):
+        return False
+    elif suffix != ".file":  # that one may be Markdown that was filed as a document
+        text = CODED.sub(" ", text)
+    return re.search(r"PRIVATE KEY(?: BLOCK)?-----", text) is not None or redact(text) != text
 
 
 # attachments
 
-def _attached(store: Store, mail_id: str, names: list[str], now: datetime, connect) -> tuple[list[tuple[str, bytes]], list[str]]:
-    """An email's attachments (name, content), those that the names fit when there are any, and what was left out."""
+def _attached(store: Store, mail_id: str, names: list[str], now: datetime,
+              connect) -> tuple[list[tuple[str, bytes]], list[str], list[str]]:
+    """An email's attachments (name, content), those that the names fit when there are any, and what was left out: what is no
+    document, and what is or holds a password or a key."""
     raw = _whole(store.root, mail_id, now, connect)
     message = email.message_from_bytes(raw, policy=email.policy.default)
-    found, others = [], []
+    found, others, secret = [], [], []
     for part in message.walk():
         name = _clean(str(part.get_filename() or ""))
         if part.is_multipart() or not name and part.get_content_disposition() != "attachment":
@@ -161,20 +178,35 @@ def _attached(store: Store, mail_id: str, names: list[str], now: datetime, conne
         if part.get_content_type() == "application/pdf" and not name.lower().endswith(".pdf"):
             name += ".pdf"
         data = part.get_payload(decode=True)
-        if not isinstance(data, bytes) or Path(name).suffix.lower() not in DOCUMENTS or SECRET.search(name):
+        if not isinstance(data, bytes) or Path(name).suffix.lower() not in DOCUMENTS:
             others.append(name)
+            continue
+        if SECRET.search(name) or _holds_secret(name, data[:TEXT_BYTES]):
+            secret.append(name)
             continue
         found.append((name, data))
     if names:
         from .said import words
 
-        fits = [(n, d) for n, d in found if any(words(w.replace("_", " ")) <= words(n.replace("_", " ")) for w in names)]
+        def fit(name: str) -> bool:
+            return any(words(w.replace("_", " ")) <= words(name.replace("_", " ")) for w in names)
+
+        fits, held = [(n, d) for n, d in found if fit(n)], [n for n in secret if fit(n)]
+        if held and not fits:
+            raise FilingError(_refused(held))
         if not fits:
             raise FilingError("no attachment has that name. There is: " + ("; ".join(n for n, _ in found) or "none"))
-        return fits, []
+        return fits, [], held
+    if not found and secret:
+        raise FilingError(_refused(secret))
     if not found:
         raise FilingError("that email has no document or picture attached" + (f", only {', '.join(others)}" if others else ""))
-    return found, others
+    return found, others, secret
+
+
+def _refused(names: list[str]) -> str:
+    return (f"{', '.join(names[:5])} can't be sent: it looks like it is or holds a password or a key, and those never go through "
+            "the chat. Say so in one line, and that they can open it in Gmail. Don't try another way")
 
 
 def _clean(name: str) -> str:
@@ -241,11 +273,12 @@ def send_files(store: Store, asked: str, paths: list[str] | None = None, mail_id
 
         write_timeline(store)
     own = list(dict.fromkeys(find(store, p) for p in paths or []))
-    attached, left_out = [], []
+    attached, left_out, held = [], [], []
     for mail_id in dict.fromkeys(mail_ids or []):
-        more, others = _attached(store, mail_id, names or [], now, connect)
+        more, others, secret = _attached(store, mail_id, names or [], now, connect)
         attached += more
         left_out += others
+        held += secret
     called = [p.name for p in own] + [n for n, _ in attached]
     if len(called) > MOST and not every:
         raise FilingError(f"nothing was sent or saved yet: there are {len(called)}: {'; '.join(called[:20])}. Say how many there are "
@@ -269,6 +302,8 @@ def send_files(store: Store, asked: str, paths: list[str] | None = None, mail_id
                 out.append(f"Couldn't be sent here: {_named(failed)}.")
     if left_out:
         out.append(f"Left out, as it is no document or picture: {', '.join(left_out[:5])}.")
+    if held:
+        out.append(f"Left out, as it looks like it is or holds a password or a key: {', '.join(held[:5])}. They can open it in Gmail.")
     return " ".join(out) + seen
 
 

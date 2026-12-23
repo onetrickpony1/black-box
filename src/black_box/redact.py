@@ -540,8 +540,9 @@ def _decoded(data: bytes) -> str | None:
         return None
     try:
         return data.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        pass
+    except UnicodeDecodeError as exc:
+        if exc.start >= len(data) - 3:  # only the start of a file was read, up to the middle of a letter
+            return data[:exc.start].decode("utf-8-sig")
     odd = sum(b < 32 and b not in b"\t\n\r\f\x1b" for b in start)
     return None if odd * 50 > len(start) else data.decode("cp1252", "replace")
 

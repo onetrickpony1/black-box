@@ -846,6 +846,8 @@ the `posted` hook gives the chat its id, so nothing from the email is in the pro
 
 `phone.py` is the only way files should go to the chat. It takes files from where the owner's own are kept, judges the path after
 following links, and refuses hidden folders, black-box's settings, state and raw records, and what is or holds a password or a key.
+Whatever reads as text is looked through for one, whatever its name says; a PDF, picture or Word file isn't. An email's attachments are held to
+the same, and one that is left out is named.
 The words that asked for it have to be in something the owner said in the last day.
 
 `papers.py` runs in the minute tick. It works out the moment for each flight, stay and show in the mail facts on the owner's clock,

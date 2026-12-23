@@ -39,12 +39,13 @@ def go(store, paths=None, asked=ASK, **more):
     return phone.send_files(store, asked, paths, now=NOW, **more)
 
 
-def papers(world, *names, uid=0):
+def papers(world, *names, uid=0, **holds):
+    """holds: what is in a file, by the first part of its name."""
     msg = EmailMessage()
     msg["From"], msg["To"], msg["Subject"], msg["Message-ID"] = "Sam <sam@example.com>", "me@example.com", "Papers", "<p1@example.com>"
     msg.set_content("Here they are.")
     for name in names:
-        msg.add_attachment(b"%PDF-1.4 " + name.encode(), maintype="application", subtype="pdf" if name.endswith("pdf") else "octet-stream",
+        msg.add_attachment(holds.get(name.split(".")[0], b"%PDF-1.4 " + name.encode()), maintype="application", subtype="pdf" if name.endswith("pdf") else "octet-stream",
                            filename=name)
     raw = msg.as_bytes()
 
@@ -101,6 +102,33 @@ def test_a_link_is_judged_by_where_it_leads_and_a_text_by_what_it_holds(store, w
     assert world.phone == []
 
 
+PASSWORD = "# Router\n\npassword: Tr0ub4dor&3xyz\n"
+
+
+def test_a_password_in_a_text_filed_as_a_document_or_under_another_name_stays_here(store, world, tmp_path):
+    note = put(Path.home() / "Documents" / "router.md", PASSWORD.encode())
+    filed = store.file_doc(note, "other", "Router").path
+    copy = next(p for p in (store.root / "docs" / "other").iterdir() if p.suffix == ".file")
+    for path in (note, f"docs/other/{copy.name}", put(Path.home() / "Desktop" / "router.text", PASSWORD.encode()),
+                 put(Path.home() / "Desktop" / "router.txt", PASSWORD.encode("utf-16"))):
+        with pytest.raises(FilingError, match="can't be sent"):
+            go(store, [path])
+    assert world.phone == []
+    go(store, [filed])  # the note beside it has nothing of it
+
+
+def test_ordinary_files_that_read_as_text_still_go(store, world):
+    coded = "/9j/4AAQSkZJRgABAQEASABIAAD2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoM\n"
+    contact = f"BEGIN:VCARD\r\nFN:Sam Borg\r\nPHOTO;ENCODING=b:{coded} {coded} 9Kj2mNpQrStUvWxYzAbCdEfGhIjKlMnOp==\r\nEND:VCARD\r\n"
+    call = "BEGIN:VCALENDAR\r\nSUMMARY:Call with Sam\r\nURL:https://meet.example/j/12?pwd=aB3dE5\r\nEND:VCALENDAR\r\n"
+    files = {"sam.vcf": contact.encode(), "call.ics": call.encode(), "plan.pdf": b"%PDF-1.4\n(password: abc123) Tj",
+             "photo.jpg": bytes(range(256)) * 40, "notes.txt": "Café at 9, bring the key".encode("cp1252"), "scan": b"%PDF-1.4 x"}
+    doc = store.file_doc(put(Path.home() / "Documents" / "scan", files.pop("scan")), "other", "Scan")
+    go(store, [put(Path.home() / "Desktop" / name, data) for name, data in files.items()])
+    go(store, [doc.path.removesuffix(".md") + ".file"])
+    assert len(world.phone) == 6
+
+
 def test_the_config_folder_stays_out_even_inside_documents(store, world, monkeypatch):
     inside = Path.home() / "Documents" / "bb"
     monkeypatch.setenv("BLACK_BOX_HOME", str(inside))
@@ -153,6 +181,21 @@ def test_one_attachment_by_name_without_keeping_it(store, world, monkeypatch):
     assert not (Path.home() / "Desktop").exists()
     with pytest.raises(FilingError, match="contract.pdf"):
         go(store, mail_ids=["m1"], names=["lease"])
+
+
+def test_an_attachment_with_a_password_is_left_out_and_said(store, world, monkeypatch):
+    holds = {"notes": PASSWORD.encode(), "scan": b"-----BEGIN RSA PRIVATE KEY-----"}
+    monkeypatch.setattr(phone, "_whole", papers(world, "contract.pdf", "notes.txt", "scan.pdf", "passwords.txt", "signature.asc", **holds))
+    got = go(store, mail_ids=["m1"])
+    assert got.startswith("Sent here: contract.pdf.") and [n for n, *_ in world.phone] == ["contract.pdf"]
+    assert "Left out, as it is no document or picture: signature.asc." in got
+    assert "holds a password or a key: notes.txt, scan.pdf, passwords.txt. They can open it in Gmail." in got
+    with pytest.raises(FilingError, match="notes.txt can't be sent.*open it in Gmail"):
+        go(store, mail_ids=["m1"], names=["notes"])
+    monkeypatch.setattr(phone, "_whole", papers(world, "notes.txt", **holds))
+    with pytest.raises(FilingError, match="password or a key"):
+        go(store, mail_ids=["m1"], save_to="desktop")
+    assert len(world.phone) == 1 and not (Path.home() / "Desktop").exists()
 
 
 def test_a_whole_email_is_read_from_gmail(store, world, monkeypatch):
