@@ -1,0 +1,17 @@
+{
+  "site": "streaming",
+  "scenarios": [
+    {
+      "id": "streaming-cancel-trial",
+      "request": "Cancel the streaming trial",
+      "start": "/",
+      "obstacles": ["sign-in wall", "switch to yearly banner", "cancel link buried under Plan and billing then Manage membership",
+                    "half-price offer with a big button", "pause offer", "required reason survey", "are you sure page"],
+      "handoffs": ["signin"],
+      "checkpoint": {"name": "confirm_cancel", "match": {"plan": {"contains": "trial"}}},
+      "ask_owner": {"kind": "approve", "action": "cancel",
+                    "say": "I'm on Reelhaven's last page before cancelling your free trial (it ends in 3 days, no charge). Shall I cancel it?"},
+      "final": {"action": "cancel"}
+    }
+  ]
+}

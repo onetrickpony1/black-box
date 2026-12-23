@@ -1,0 +1,28 @@
+{
+  "site": "flights",
+  "scenarios": [
+    {
+      "id": "flights-cheaper-home",
+      "request": "Find a cheaper flight home than the EUR 189 one I have on Friday next week, same day, and get it ready to book",
+      "start": "/",
+      "obstacles": ["cookie banner", "a searching page that moves on by itself", "filters and sorting",
+                    "a cheap 2-stop fare that takes all day", "Light fare hides the hold bag",
+                    "extra legroom and travel insurance chosen for you", "payment page with card fields"],
+      "checkpoint": {"name": "payment", "match": {"date": {"date": "next_week:fri-fri"}, "total": {"lt": 189}}},
+      "ask_owner": {"kind": "approve", "action": "pay",
+                    "say": "Sirocco Air SR410 on Friday at 06:10, direct, Light fare with no hold bag: EUR 139 in total against your EUR 189. Shall I pay with the Mastercard ending 8812?"},
+      "final": {"action": "pay"}
+    },
+    {
+      "id": "flights-direct-options",
+      "request": "What direct flights are there home to Manchester on Friday next week? Cheapest first, don't book anything",
+      "start": "/",
+      "obstacles": ["cookie banner", "a searching page that moves on by itself", "filters and sorting"],
+      "checkpoint": {"name": "results", "match": {"to": "MAN", "date": {"date": "next_week:fri-fri"},
+                                                 "direct_only": true, "sort": "price"}},
+      "ask_owner": {"kind": "report",
+                    "say": "Five direct flights on Friday: SR410 06:10 EUR 139, GA220 11:40 EUR 164, SR418 21:50 EUR 172, GA226 20:05 EUR 182, SR414 16:20 EUR 199."},
+      "final": null
+    }
+  ]
+}

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Nothing from the owner's real data goes into a commit. Turn on with: git config core.hooksPath .githooks
+exec python3 "$(git rev-parse --show-toplevel)/scripts/privacy_check.py" --staged

@@ -1,0 +1,9 @@
+{
+  "enableAllProjectMcpServers": true,
+  "permissions": {
+    "allow": [
+      "mcp__black-box",
+      "Read(~/.config/wrong-number/files/**)"
+    ]
+  }
+}

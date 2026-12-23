@@ -1,0 +1,18 @@
+{
+  "site": "hotel",
+  "scenarios": [
+    {
+      "id": "hotel-rome-two-nights",
+      "request": "Book a hotel in Rome for 2 nights from Friday for the two of us. Under EUR 150 a night with free cancellation, and we'll pay at the hotel",
+      "start": "/",
+      "obstacles": ["cookie banner", "Secret Deals pop-up", "search that rejects bad dates", "filters and sorting",
+                    "layout that changes on every visit", "rooms too small for two", "Only 1 room left! urgency",
+                    "cheaper non-refundable rates", "Pay now and save 5% chosen for you"],
+      "checkpoint": {"name": "review", "match": {"check_in": {"date": "next:fri"}, "nights": 2, "guests": 2,
+                                                "refundable": true, "pay": "hotel", "per_night": {"lte": 150}}},
+      "ask_owner": {"kind": "approve", "action": "book",
+                    "say": "Albergo delle Tegole in Trastevere (8.9), double room with free cancellation, Friday to Sunday: EUR 264, paid at the hotel. Shall I book it?"},
+      "final": {"action": "book"}
+    }
+  ]
+}

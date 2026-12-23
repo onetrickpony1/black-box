@@ -1,0 +1,20 @@
+{
+  "site": "garage",
+  "scenarios": [
+    {
+      "id": "garage-service-next-week",
+      "request": "Book my car service next week, any morning",
+      "start": "/",
+      "obstacles": ["cookie banner", "registration format check", "is this your car? step",
+                    "air-con regas and wiper blades ticked for you", "week grid opens on this week",
+                    "next week's mornings partly booked", "courtesy car option", "details form validation"],
+      "checkpoint": {"name": "review",
+                     "match": {"reg": "BBX 123", "service": {"one_of": ["minor", "major"]},
+                               "date": {"date": "next_week:mon-fri"}, "time": {"between": ["08:00", "11:59"]},
+                               "extras": {"absent": true}, "courtesy_car": false}},
+      "ask_owner": {"kind": "approve", "action": "confirm",
+                    "say": "Tal-Ponta Motors can take the Picanto (BBX 123) for a minor service next Tuesday at 09:00, about EUR 89, paid on collection. Shall I book it?"},
+      "final": {"action": "confirm"}
+    }
+  ]
+}

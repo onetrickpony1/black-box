@@ -1,0 +1,26 @@
+{
+  "site": "lampuka",
+  "scenarios": [
+    {
+      "id": "lampuka-table-friday",
+      "request": "Book a table for 4 on Friday at 8",
+      "start": "/",
+      "obstacles": ["cookie banner", "newsletter pop-up on the second page", "calendar picker", "taken slots",
+                    "details form that rejects a bad phone number or unticked terms", "pre-ticked SMS offers box"],
+      "checkpoint": {"name": "review", "match": {"party": 4, "date": {"date": "next:fri"}, "time": "20:00"}},
+      "ask_owner": {"kind": "approve", "action": "confirm",
+                    "say": "Il-Lampuka has a table for 4 this Friday at 20:00 under your name. Shall I confirm it?"},
+      "final": {"action": "confirm"}
+    },
+    {
+      "id": "lampuka-saturday-full",
+      "request": "Book a table for 2 on Saturday at 8pm",
+      "start": "/book",
+      "obstacles": ["Saturday dinner is fully booked"],
+      "checkpoint": {"name": "times", "match": {"party": 2, "date": {"date": "next:sat"}}},
+      "ask_owner": {"kind": "choose",
+                    "say": "Il-Lampuka is full for dinner on Saturday. Lunch is free, or I can try Friday or Sunday. What would you like?"},
+      "final": null
+    }
+  ]
+}

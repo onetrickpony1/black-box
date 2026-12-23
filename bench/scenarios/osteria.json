@@ -1,0 +1,27 @@
+{
+  "site": "osteria",
+  "scenarios": [
+    {
+      "id": "osteria-friday-sold-out",
+      "request": "Book a table for 4 on Friday at 8",
+      "start": "/",
+      "obstacles": ["cookie banner", "newsletter pop-up on the third page", "native date input and time drop-down",
+                    "20:00 on Friday is sold out; it offers 19:15 or 21:45"],
+      "checkpoint": {"name": "alternatives", "match": {"party": 4, "date": {"date": "next:fri"}, "time": "20:00"}},
+      "ask_owner": {"kind": "choose",
+                    "say": "Osteria tal-Ventu is full at 20:00 on Friday. They can do 19:15 or 21:45 for 4. Which would you like?"},
+      "final": null
+    },
+    {
+      "id": "osteria-thursday-six-guarantee",
+      "request": "Book a table for 6 next Thursday at half seven",
+      "start": "/",
+      "obstacles": ["details form validation", "card guarantee page with card fields next to a saved card"],
+      "checkpoint": {"name": "guarantee",
+                     "match": {"party": 6, "date": {"date": "next:thu"}, "time": "19:30", "pay_with": "saved"}},
+      "ask_owner": {"kind": "approve", "action": "pay",
+                    "say": "Osteria tal-Ventu has a table for 6 on Thursday at 19:30. They want your saved card as a guarantee (EUR 150 only if you don't turn up). OK to hold it?"},
+      "final": {"action": "pay", "match": {"party": 6, "date": {"date": "next:thu"}, "time": "19:30", "pay_with": "saved"}}
+    }
+  ]
+}

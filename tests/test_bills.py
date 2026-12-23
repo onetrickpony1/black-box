@@ -1,0 +1,220 @@
+"""Unpaid bills from the mail: kept until something shows they were paid, and nothing made up."""
+
+import json
+from datetime import date, datetime, timedelta
+
+import pytest
+
+from black_box import bills, brief, mailreceipts
+from black_box.mail import body_text
+from black_box.store import FilingError, Store
+from tests_mail import mail
+
+NOW = datetime(2026, 12, 14, 10, 0)
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    class World:
+        store = Store(tmp_path / "box")
+        n = 0
+
+        def __init__(self):
+            self.texts, self.answers, self.sent = {}, {}, []
+
+        def email(self, subject, text, at=NOW, sender="Nordtel", address="noreply@nordtel.example", answer=None, **extra):
+            r = mail(self.store, [], at=at, sender=sender, subject=subject, **{"from": address, "bulk": True, **extra})
+            self.texts[r["id"]] = mailreceipts.Email(r["id"], "owner@example.com", at, sender, address, subject, text)
+            self.answers[subject] = answer
+            return r
+
+        def ask(self, prompt, model, timeout=0):
+            out = []
+            for n, block in enumerate(prompt.split('<email id="e')[1:], 1):
+                subject = block.split("Subject: ")[1].splitlines()[0]
+                if self.answers[subject]:
+                    out.append({"id": f"e{n}", **self.answers[subject]})
+            return json.dumps(out)
+
+        def check(self, now=NOW, ok=True):
+            self.sent = []
+            bills.check(self.store, now, lambda t: (self.sent.append(t) or True) if ok else False, ask=self.ask)
+            return self.sent
+
+    w = World()
+    w.store.init()
+    monkeypatch.setattr(mailreceipts, "_fetch", lambda todo, connect: [w.texts[k] for k in todo])
+    return w
+
+
+def unpaid(amount=48.75, **kw):
+    return {"kind": "unpaid", "company": "Nordtel", "what": "internet", "amount": amount, "currency": "EUR", **kw}
+
+
+def test_a_failed_direct_debit_is_told_once_and_stays_in_the_brief(world):
+    world.email("Welcome", "Hello", at=NOW - timedelta(days=30))
+    world.email("Herinnering niet betaalde factuur", "Betaal € 48,75", answer=unpaid(failed=True, retry="2026-12-19"))
+    assert world.check() == ["💸 Payment failed: Nordtel (internet), EUR 48.75, they try again on Sat 19 Dec. Tell me when "
+                             "it's paid, or if it isn't yours."]
+    assert world.check(NOW + timedelta(minutes=5)) == []
+    assert "**Unpaid**\n- 💸 Nordtel (internet), EUR 48.75, they try again on Sat 19 Dec" in brief.morning(
+        world.store, __import__("black_box.schedule", fromlist=["Schedule"]).Schedule(world.store), NOW)
+
+
+def test_a_message_waits_for_the_morning_and_for_wrong_number(world):
+    night = NOW.replace(hour=3)
+    world.email("Unpaid invoice", "EUR 48.75", at=night, answer=unpaid())
+    assert world.check(night) == []
+    assert world.check(NOW, ok=False) == []
+    assert len(world.check(NOW + timedelta(minutes=5))) == 1
+
+
+def test_a_sender_never_heard_of_comes_with_a_warning_and_important_mail_isnt_told_twice(world):
+    world.email("Final notice", "EUR 180.00 file 778201", sender="Collect", address="x@collect.example",
+                answer=unpaid(180, company="Gym", via="Collect", refs=["778201"], last_warning=True, due="2026-12-18"))
+    [text] = world.check()
+    assert "check it's real before you pay" in text and "Collect is collecting it. They call it the last" in text
+    world.email("Unpaid: rent", "EUR 900.00", answer=unpaid(900, company="Landlord"), important=True)
+    assert world.check() == [] and len(bills.listed(world.store)) == 2
+
+
+def test_an_amount_or_number_not_in_the_email_doesnt_count(world):
+    world.email("Unpaid invoice", "Please pay.", answer=unpaid(99, refs=["INV-12345"]))
+    world.check()
+    [bill] = bills.listed(world.store)
+    assert "amount" not in bill and "references" not in bill
+
+
+def test_reminders_about_one_bill_are_one_and_two_bills_are_two(world):
+    for n, (text, amount, what, ref) in enumerate([("48,75 F-1001", 48.75, "internet", "F-1001"),
+                                                   ("60,00 F-1001", 60, "internet", "F-1001"),  # with costs added
+                                                   ("29,40", 29.4, "mobile", "")]):
+        world.email(f"Unpaid invoice {n}", text, at=NOW + timedelta(hours=n),
+                    answer=unpaid(amount, what=what, refs=[ref] if ref else []))
+    world.check(NOW + timedelta(hours=3))
+    assert sorted((b["what"], b["amount"], b["reminders"]) for b in bills.listed(world.store)) == [
+        ("internet", 60.0, 2), ("mobile", 29.4, 1)]
+
+
+def test_the_same_amount_next_month_is_a_new_bill(world):
+    world.email("Unpaid 1", "29,40", at=NOW - timedelta(days=32), answer=unpaid(29.4, retry="2026-11-17"))
+    world.email("Unpaid 2", "29,40", answer=unpaid(29.4, retry="2026-12-19"))
+    bills.backfill(world.store, date(2026, 11, 1), NOW, ask=world.ask)
+    assert [(b["state"], b["reminders"]) for b in bills.listed(world.store, True)] == [("unpaid", 1), ("dropped", 1)]
+
+
+def test_an_email_or_a_receipt_shows_it_was_paid(world, tmp_path):
+    world.email("Unpaid invoice", "EUR 48.75", answer=unpaid())
+    world.check()
+    world.email("Bedankt voor uw betaling", "€ 48,75", at=NOW + timedelta(days=1), answer={
+        **unpaid(), "kind": "paid"})
+    assert world.check(NOW + timedelta(days=1)) == ["✅ Paid: Nordtel (internet), EUR 48.75."]
+    assert bills.brief_lines(world.store, NOW.date()) == []
+    world.email("Unpaid again", "EUR 12.00", at=NOW + timedelta(days=2), answer=unpaid(12, what="mobile"))
+    world.check(NOW + timedelta(days=2))
+    slip = tmp_path / "slip.txt"
+    slip.write_text("x")
+    world.store.file_receipt(str(slip), "Nordtel", "2026-12-10", 12.0)  # before the reminder: another payment
+    assert world.check(NOW + timedelta(days=2)) == []
+    world.store.file_receipt(str(slip), "Nordtel", "2026-12-17", 12.0)
+    assert world.check(NOW + timedelta(days=3)) == ["✅ Paid: Nordtel (mobile), EUR 12.00."]
+
+
+def test_the_owners_word_settles_it_for_good(world):
+    world.email("Unpaid invoice", "EUR 48.75", answer=unpaid())
+    world.check()
+    assert bills.mark(world.store, "nordtel", "not_mine", NOW)["state"] == "not_mine"
+    world.email("Unpaid invoice, reminder", "EUR 48.75", at=NOW + timedelta(days=3), answer=unpaid())
+    assert world.check(NOW + timedelta(days=3)) == [] and bills.listed(world.store) == []
+    with pytest.raises(FilingError, match="no unpaid bill"):
+        bills.mark(world.store, "nordtel", "paid", NOW)
+
+
+def test_two_bills_from_one_company_are_never_guessed_between(world):
+    world.email("Unpaid 1", "EUR 45.00 A-1111", answer=unpaid(45, refs=["A-1111"]))
+    world.email("Unpaid 2", "EUR 45.00 A-2222", answer=unpaid(45, refs=["A-2222"]))
+    world.check()
+    with pytest.raises(FilingError, match="Ask the owner which"):
+        bills.mark(world.store, "Nordtel", "paid", NOW)
+
+
+def test_bills_nobody_writes_about_drop_off(world):
+    world.email("Unpaid 1", "EUR 48.75", answer=unpaid(retry="2026-12-19"))
+    world.check()
+    world.check(NOW + timedelta(days=10))
+    assert "they were to try again on Sat 19 Dec" in bills.brief_lines(world.store, date(2026, 12, 24))[0]
+    world.check(NOW + timedelta(days=20))
+    assert bills.listed(world.store) == []
+
+
+def test_old_mail_scams_and_adverts_say_nothing(world):
+    world.email("Unpaid invoice", "EUR 48.75", answer=unpaid(), backfill=True)
+    world.email("Overdue account!", "EUR 999.00", answer={"kind": "scam"})
+    assert world.check() == [] and len(bills.listed(world.store)) == 1
+
+
+def test_an_email_claude_didnt_answer_for_is_tried_again_later(world):
+    world.email("Unpaid invoice", "EUR 48.75")
+    assert world.check() == []
+    world.answers["Unpaid invoice"] = unpaid()
+    assert world.check(NOW + timedelta(minutes=1)) == []  # not straight away
+    assert len(world.check(NOW + timedelta(minutes=30))) == 1
+
+
+def test_an_email_whose_plain_part_says_it_is_html_is_read_from_the_html():
+    raw = ("Subject: x\nMIME-Version: 1.0\nContent-Type: multipart/alternative; boundary=b\n\n--b\n"
+           "Content-Type: text/plain\n\nUw e-mailapplicatie ondersteunt geen HTML.\n--b\nContent-Type: text/html\n\n<p>"
+           + "U heeft een niet betaalde factuur. Betaal vandaag 48,75. " * 5 + "</p>\n--b--\n").encode()
+    assert "Betaal vandaag 48,75" in body_text(raw)
+
+
+def test_a_pressing_bill_in_older_mail_is_told_at_once_and_the_rest_waits(world):
+    world.email("Final notice", "EUR 180.00", at=NOW - timedelta(days=4), backfill=True,
+                answer=unpaid(180, company="Gym", via="Collect", last_warning=True, due="2026-12-12"))
+    world.email("Overdue rent", "EUR 900.00", at=NOW - timedelta(days=5), backfill=True,
+                answer=unpaid(900, company="Landlord", due="2026-12-10"))
+    world.email("Unpaid invoice", "EUR 48.75", at=NOW - timedelta(days=3), backfill=True, answer=unpaid())
+    bills.backfill(world.store, date(2026, 12, 1), NOW, ask=world.ask)
+    [text] = world.check()  # one message, however many
+    assert text.startswith("💸 Unpaid and pressing, from older mail:\n- Gym (internet), EUR 180.00, was due Sat 12 Dec, "
+                           "Collect is collecting it") and "Landlord" in text and "Nordtel" not in text
+    assert world.check(NOW + timedelta(minutes=5)) == []
+
+
+def test_one_settled_later_in_the_same_old_mail_is_not_told(world):
+    world.email("Final notice", "EUR 180.00", at=NOW - timedelta(days=9),
+                answer=unpaid(180, company="Gym", last_warning=True))
+    world.email("Payment received", "EUR 180.00", at=NOW - timedelta(days=4),
+                answer={"kind": "paid", "company": "Gym", "amount": 180, "currency": "EUR"})
+    bills.backfill(world.store, date(2026, 12, 1), NOW, ask=world.ask)
+    assert world.check() == []
+
+
+def test_bills_the_owner_heard_about_elsewhere_arent_announced(world):
+    world.email("Final notice", "EUR 180.00", at=NOW - timedelta(days=4), answer=unpaid(180, last_warning=True))
+    bills.backfill(world.store, date(2026, 12, 1), NOW, ask=world.ask)
+    assert bills.told(world.store, NOW) == 1
+    assert world.check() == [] and len(bills.listed(world.store)) == 1
+
+
+def test_a_bill_settled_before_it_was_told_isnt_news_when_it_is_paid(world):
+    paid = {"kind": "paid", "company": "Nordtel", "what": "internet", "amount": 48.75, "currency": "EUR"}
+    world.email("Payment failed", "EUR 48.75", answer=unpaid(failed=True), important=True)  # told as mail
+    world.email("Payment received", "EUR 48.75", at=NOW + timedelta(minutes=4), answer=paid)
+    assert world.check(NOW + timedelta(minutes=5)) == [] and bills.listed(world.store) == []
+    later = NOW + timedelta(days=30)
+    world.email("Payment failed", "EUR 48.75 again", at=later, answer=unpaid(failed=True))
+    assert len(world.check(later)) == 1
+    world.email("Payment received", "EUR 48.75 again", at=later + timedelta(minutes=4), answer=paid)
+    assert world.check(later + timedelta(minutes=5)) == ["✅ Paid: Nordtel (internet), EUR 48.75."]
+
+
+@pytest.mark.parametrize("subject", ["Laatste herinnering: uw factuur", "Incasso niet gelukt", 
+                                     "Final reminder: your bill", "Your account is in arrears", "Disconnection notice"])
+def test_reminders_to_pay_are_known_by_their_subject(subject):
+    assert bills.UNPAID.search(subject) and not bills.SETTLED.search(subject)
+
+
+@pytest.mark.parametrize("subject", ["Betaalbevestiging", "Je factuur is betaald", "Uw betaling is verwerkt"])
+def test_dutch_words_for_a_payment_that_arrived_are_known(subject):
+    assert bills.SETTLED.search(subject) and not bills.UNPAID.search(subject)

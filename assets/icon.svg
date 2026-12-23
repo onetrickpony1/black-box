@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- black-box icon: a black box (flight recorders are really orange, hence the band) with a terminal prompt whose cursor is the recording light. 256x256; rsvg-convert -w 256 icon.svg -o icon.png -->
+  <defs>
+    <linearGradient id="top" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5d6470"/><stop offset="1" stop-color="#434a55"/></linearGradient>
+    <linearGradient id="left" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#363b45"/><stop offset="1" stop-color="#23272e"/></linearGradient>
+    <linearGradient id="right" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#23272d"/><stop offset="1" stop-color="#15171b"/></linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a626e"/><stop offset="1" stop-color="#5a626e" stop-opacity="0"/></linearGradient>
+  </defs>
+  <rect width="256" height="256" fill="#5a45a0"/>
+  <g transform="translate(128 131) scale(1.25) translate(-128 -135)" stroke-linejoin="round">
+    <path d="M128 58 L196 97 L128 136 L60 97 Z" fill="url(#top)"/>
+    <path d="M60 97 L128 136 L128 212 L60 173 Z" fill="url(#left)"/>
+    <path d="M128 136 L196 97 L196 173 L128 212 Z" fill="url(#right)"/>
+    <path d="M60 145 L128 184 L128 196 L60 157 Z" fill="#f08a24"/>
+    <path d="M128 184 L196 145 L196 157 L128 196 Z" fill="#c2650f"/>
+    <path d="M60 145 L128 184 L196 145" fill="none" stroke="#ffb066" stroke-width="1"/>
+    <line x1="128" y1="137" x2="128" y2="211" stroke="url(#edge)" stroke-width="1.5"/>
+    <polyline points="60,97 128,136 196,97" fill="none" stroke="#7d8696" stroke-width="2.5"/>
+    <!-- >_ on the left face: drawn flat, then sheared onto the face -->
+    <g transform="matrix(1 0.574 0 1 0 0) translate(4 -4)">
+      <polyline points="71,75 88,88 71,101" fill="none" stroke="#f08a24" stroke-width="7.5" stroke-linecap="round"/>
+      <rect x="95" y="97" width="19" height="7.5" rx="1.5" fill="#ff4f45"/>
+    </g>
+  </g>
+</svg>

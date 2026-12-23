@@ -1,0 +1,434 @@
+"""The redactor is the one thing standing between your shell history and a stored secret."""
+
+import pytest
+
+from black_box.redact import MARK, redact, redact_url
+
+LEAKS = [
+    "export ANTHROPIC_API_KEY=sk-ant-api03-abcdefghijklmnopqrstuvwxyz012345",
+    "curl -H 'Authorization: Bearer abcdefghijklmnop1234567890' https://api.example.com",
+    "git clone https://sam:hunter2hunter2@github.com/x/y.git",
+    "gh auth login --with-token ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+    "mysql -u root --password=CorrectHorse9",
+    "PGPASSWORD=s3cr3t psql",
+    "token: glpat-abcdefghijklmnop1234",
+    "aws configure set aws_access_key_id AKIAABCDEFGHIJKLMNOP",
+    "https://example.com/reset?token=abc123&user=me",
+    "https://maps.googleapis.com/x?key=AIzaSyA1234567890abcdefghijklmnopqrstu",
+    "matrix access_token: syt_Y2xhdWRl_abcdefghijklmnopqrst_1a2b3c",
+    "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
+    "secret = 'Xk9#pL2$'",
+    "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n-----END OPENSSH PRIVATE KEY-----",
+    "wg set wg0 private-key Gk2zYoJ5Qx8vR3mNpL7tW1aB4cD6eF9hJ0kM2nP5qS8=",
+    "tailscale up --authkey tskey-auth-kABCDEF1234-abcdefghijklmnop",
+]
+SECRETS = ["sk-ant-api03", "abcdefghijklmnop1234567890", "hunter2hunter2", "ghp_abc", "CorrectHorse9", "s3cr3t",
+           "glpat-", "AKIAABCDEFGHIJKLMNOP", "abc123", "AIzaSy", "syt_", "dozjgNryP4J3", "Xk9#pL2$",
+           "b3BlbnNzaC1rZXktdjEAAAAA", "Gk2zYoJ5Qx8vR3mNpL7tW1aB4cD6eF9hJ0kM2nP5qS8", "tskey-auth"]
+
+
+@pytest.mark.parametrize("line,secret", list(zip(LEAKS, SECRETS)))
+def test_secrets_are_removed(line, secret):
+    out = redact(line)
+    assert secret not in out, out
+    assert MARK in out
+
+
+@pytest.mark.parametrize("line", [
+    "git commit -m 'Resident chats: a table keeps a chat open'",
+    "cd ~/Apps/black-box && pytest -q",
+    "git show 4e180f7a9c1d2b3e4f5a6b7c8d9e0f1a2b3c4d5e",
+    "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+    "uv tool install --editable ~/Apps/black-box",
+    "systemctl --user restart wrong-number",
+    "The spare key is in the blue box in the garage.",
+])
+def test_ordinary_lines_stay_as_they_are(line):
+    assert redact(line) == line
+
+
+def test_secret_looking_query_values_go_and_the_rest_stays():
+    out = redact_url("https://shop.example/cart?item=42&session_id=abcd&sig=zzz")
+    assert "item=42" in out and "abcd" not in out and "zzz" not in out
+
+
+def test_flags_with_a_secret_name_lose_their_value():
+    assert redact("restic --password-file ~/.pw backup") == "restic --password-file ~/.pw backup"  # a path
+    assert "hunter2" not in redact("app --token hunter2 --verbose")
+
+
+@pytest.mark.parametrize("line,secret", [
+    ('password = "correct horse battery"', "correct horse"),
+    ("app --password 'my secret pass' --go", "my secret"),
+    ("sshpass -p hunter2 ssh pi@host", "hunter2"),
+    ("mysql -u root -phunter2 shop", "hunter2"),
+    ("curl -u bob:hunter2 https://x", "hunter2"),
+    ("pin: 1234", "1234"),
+    ("my bank PIN is 482913", "482913"),
+])
+def test_more_shapes_of_secret(line, secret):
+    assert secret not in redact(line), redact(line)
+
+
+def test_authors_and_spinners_are_not_secrets():
+    assert redact('{"author": "me"}') == '{"author": "me"}'
+    assert redact("spinning: yes, pinned: 12") == "spinning: yes, pinned: 12"
+
+
+def test_long_runs_stay_fast():
+    import time
+
+    text = ("a.b-c" * 4000) + " token=x"
+    start = time.monotonic()
+    redact(text)
+    assert time.monotonic() - start < 1
+
+
+@pytest.mark.parametrize("line,secret", [
+    ("curl -H 'Authorization: lin_api_abc123def456' https://api", "abc123def456"),
+    ("curl -H 'Authorization: 5f3c9a1b2e7d' x", "5f3c9a1b2e7d"),
+    ("authorization=Zm9vOmJhcg", "Zm9vOmJhcg"),
+    ("export AUTHORIZATION=hunter2hunter2", "hunter2"),
+    ("Authorization: Token abc123", "abc123"),
+    ("docker login -u bob -p hunter2 registry", "hunter2"),
+    ("redis-cli -a hunter2 ping", "hunter2"),
+    ("smbclient //nas/share -U bob%hunter2", "hunter2"),
+    ("unzip -P hunter2 secret.zip", "hunter2"),
+    ("htpasswd -b .htpasswd bob hunter2", "hunter2"),
+    ("My password is hunter2", "hunter2"),
+    ('password = "unterminated secret', "unterminated"),
+    ("npm config set //registry/:_authToken npm_abcdefghijklmnopqrstuvwxyz0123456789", "npm_abc"),
+    ("curl -H 'Cookie: sid=abc123; theme=dark' x", "abc123"),
+    ("accessToken=abc123 refresh", "abc123"),
+    ("aws_secret_access_key = wJalrXUtnFEMI", "wJalrXUtnFEMI"),
+    ("ssh_key: AAAAB3NzaC1yc2E", "AAAAB3NzaC1yc2E"),
+    ("KEY=abc123", "abc123"),
+])
+def test_leaks_found_in_the_second_review(line, secret):
+    assert secret not in redact(line), redact(line)
+
+
+@pytest.mark.parametrize("line", [
+    "Renew passport: book an appointment",
+    "Keynote: send slides",
+    "Hockey: practice at 18:00",
+    "Car keys: in the drawer",
+    "Spare key: blue box in the garage",
+    "Bus pass: in my wallet",
+    "Signal: +35699123456",
+    "Compass: north",
+    "Design: final",
+    "assignment: due Friday",
+    "Secretary: Maria",
+    "Cookie: chocolate chip",
+    "KeyError: 'name'",
+    "TokenError: invalid",
+    "PasswordField: required",
+    "mysql -u root -p shop",
+    "mysqldump -h db -P 3306 -p mydb",
+    "sshpass -f ~/.pw ssh -p 2222 me@host",
+    "docker run -u 1000:1000 image",
+    "podman run --user 0:0 image",
+    "date -u +%H:%M:%S",
+    "pytest tests/test_A_long_snake_case_name_with_a_Capital_and_2_digits",
+    "git checkout fix-Login-2fa-redirect-when-the-session-is-stale",
+    "https://www.google.com/search?q=a+b%26c&client=firefox",
+])
+def test_ordinary_text_found_in_the_second_review_stays(line):
+    assert redact(line) == line, redact(line)
+
+
+@pytest.mark.parametrize("line,secret", [
+    ("Router admin: password=hunter2", "hunter2"),
+    ("Note:password=hunter2", "hunter2"),
+    ("a=b,password=hunter2", "hunter2"),
+    ("database:\n  password: hunter2", "hunter2"),
+    ("services:\n  db:\n    environment:\n      POSTGRES_PASSWORD: hunter2", "hunter2"),
+    ("Wifi:\npassword: hunter2", "hunter2"),
+    ("https://x.com/cb#access_token=abcdef&token_type=bearer", "abcdef"),
+    ("PASSWORD2=hunter2", "hunter2"), ("password1: hunter2", "hunter2"), ("DB_PASSWORD_1=hunter2", "hunter2"),
+    ("API_KEY_V2=hunter2", "hunter2"), ("TOKEN_PROD=hunter2", "hunter2"), ("GITHUB_TOKEN_RO=hunter2", "hunter2"),
+    ("OPENAI_API_KEY_2=hunter2", "hunter2"), ("password_confirmation=hunter2", "hunter2"),
+    ("secret_key_base: hunter2", "hunter2"), ("dbpass=hunter2", "hunter2"), ("DBPASS=hunter2", "hunter2"),
+    ("privkey=hunter2", "hunter2"), ("sessionid=hunter2", "hunter2"), ("JSESSIONID=hunter2", "hunter2"),
+    ("csrftoken=hunter2", "hunter2"), ("rootpw=hunter2", "hunter2"), ("PHPSESSID=hunter2", "hunter2"),
+    ("connect.sid=hunter2", "hunter2"), ("creds=hunter2", "hunter2"), ("pass-phrase: hunter2", "hunter2"),
+    ('subprocess.run(["mysql", "--password=hunter2"])', "hunter2"), ('command: ["--api-key=abc123"]', "abc123"),
+    ("x;--password=hunter2", "hunter2"), ("--password hunter2", "hunter2"),
+    ("openssl enc -pass pass:hunter2 -in f", "hunter2"), ("openssl rsa -passin pass:hunter2", "hunter2"),
+    ("curl --cookie 'session=abc123' x", "abc123"), ("curl -b 'session=abc123' x", "abc123"),
+    ("wifi pass: hunter2", "hunter2"), ("PASSWORD := hunter2", "hunter2"), ("My password is: hunter2", "hunter2"),
+    ("password for gmail: hunter2", "hunter2"), ("Il-password hija hunter2", "hunter2"),
+    ("Password tal-email: hunter2", "hunter2"), ("redis://:hunter2@host", "hunter2"),
+    ("nmcli dev wifi connect Home password hunter2", "hunter2"),
+    ("aws configure set aws_secret_access_key hunter2", "hunter2"),
+    ("CREATE USER bob IDENTIFIED BY 'hunter2';", "hunter2"), ("ALTER ROLE x WITH PASSWORD 'hunter2'", "hunter2"),
+    ('{"pin": "1234"}', "1234"), ("PIN 4821", "4821"), ("door code: 4821", "4821"),
+    ('password = "ab\\"cd efg"', "efg"), ("mnemonic: abandon ability able", "abandon"),
+    ("seed_phrase: abandon ability able", "abandon"),
+    ("https://a.com/login?redirect=https://y.com/cb?token=abc123", "abc123"),
+    ("https://0123456789abcdef0123456789abcdef@o1.ingest.sentry.io/1", "0123456789abcdef"),
+    ("https://shop.com/cart;jsessionid=ABC123XYZ?x=1", "ABC123XYZ"),
+])
+def test_leaks_found_in_the_third_review(line, secret):
+    assert secret not in redact(line), redact(line)
+
+
+@pytest.mark.parametrize("line", [
+    "https://github.com/someone/BlackBox/blob/main/src/Redact2.py",
+    "cd /home/someone/Documents/Photos/Lisbon2024/Summer",
+    "https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789/edit",
+    "docker login --password-stdin registry",
+    "Password: change it on Monday",
+    "Token: bring two for the bus",
+    "Credentials: in the drawer",
+    "Signature: needed on page 3",
+    "Password was changed",
+    "password is wrong",
+    "pin is the blue one",
+    "Authorization: pending from the bank",
+    "PRIMARY_KEY=id",
+    "sort_key=name",
+    "PWD=/home/x",
+    'data = {"credentials": {',
+    "The bus pass: in my wallet",
+])
+def test_ordinary_text_found_in_the_third_review_stays(line):
+    assert redact(line) == line, redact(line)
+
+
+def test_long_lines_with_commands_stay_fast():
+    import time
+
+    for text in (("curl x " + "y" * 193) * 1000, "set cookie: none, " * 10000, "a: b " * 40000):
+        start = time.monotonic()
+        redact(text)
+        assert time.monotonic() - start < 1.5, text[:20]
+
+
+@pytest.mark.parametrize("line,secret", [
+    ("https://accounts.youtube.com/accounts/SetSID?ssdc=1&sidt=ALWU2cs9YpQNpBrhKoHbDd9lnC+abcDEF123", "ALWU2cs9"),
+    ("https://a.com/x?sidt=ALWU2cs9YpQNpBrhKoHb+[redacted]&ssdc=1", "ALWU2cs9"),
+    ("token blob jZJNb9swDIbv/RWG7v6Q4ziOkLjLFhQL0G1B4+6wyyDLVKIhljxRSov++x=", "jZJNb9sw"),
+])
+def test_random_values_in_urls_and_base64_with_slashes_go(line, secret):
+    assert secret not in redact(line), redact(line)
+
+
+def test_redacting_twice_changes_nothing():
+    for line in ("PASSWORD=hunter2 and https://x.com/?token=abc#k=1", "curl -u bob:pw https://a", "ok text"):
+        once = redact(line)
+        assert redact(once) == once
+
+
+@pytest.mark.parametrize("line,secret", [
+    ("https://a.com/?redirect_uri=https://app.com/cb%3Fcode%3Dabc123def", "abc123def"),
+    ("https://a.com/?next=%2Fverify%3Ftoken%3Dabc123def", "abc123def"),
+    # invented, and in two parts: secret scanners take it for a real one
+    ("https://hooks.slack.com/serv" "ices/T04ABCD1E/B05FGHI2J/aBcDeFgHiJkLmNoPqRsTuVwX", "aBcDeFgHiJk"),
+    ("https://discord.com/api/webhooks/123456789012345678/AbCdEfGhIjKlMnOpQrStUvWxYz_12345", "AbCdEfGh"),
+    ("https://api.telegram.org/bot6012345678:AAFk3xAbCdEfGhIjKlMnOpQrStUvWxYz123/getUpdates", "AAFk3x"),
+    ("aws_secret wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "wJalrXUtnFEMI"),
+    ("MYSQL_PWD=hunter2", "hunter2"), ("DB_PWD=hunter2", "hunter2"), ("Uid=bob;Pwd=hunter2;", "hunter2"),
+    ("$db = ['password' => 'hunter2'];", "hunter2"),
+    ("//registry.npmjs.org/:_authToken=abcdef123456", "abcdef123456"), ("_password = \"hunter2\"", "hunter2"),
+    ("__API_KEY__ = 'abc'", "abc"), ("-Djavax.net.ssl.keyStorePassword=hunter2", "hunter2"),
+    ('os.environ["API_KEY"] = "abc123"', "abc123"), ("$config['db_password'] = 'hunter2';", "hunter2"),
+    ("define('DB_PASSWORD', 'hunter2');", "hunter2"), ("set -gx GITHUB_TOKEN abc123", "abc123"),
+    ("https://example.com/#/callback?code=4/0AbCdEf", "0AbCdEf"),
+    ("password: correct horse battery staple", "horse"),
+])
+def test_leaks_found_in_the_fourth_review(line, secret):
+    assert secret not in redact(line), redact(line)
+
+
+@pytest.mark.parametrize("line", [
+    "if password == confirm:",
+    "see [the docs](https://ex.com/a?page=2)",
+    "https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG",
+    "openssl enc -pass file:/tmp/pw -in a",
+    "set -gx EDITOR nvim",
+    "https://github.com/someone/BlackBox/blob/main/src/Redact2.py",
+])
+def test_ordinary_text_found_in_the_fourth_review_stays(line):
+    assert redact(line) == line, redact(line)
+
+
+def test_markdown_links_keep_their_bracket_and_sql_is_idempotent():
+    assert redact("[x](https://ex.com/a?token=abc)").endswith(")")
+    once = redact("ALTER USER bob WITH PASSWORD 'hunter2';")
+    assert once.endswith(";") and redact(once) == once
+
+
+def test_nested_redirects_stay_fast_and_never_crash():
+    import time
+
+    start = time.monotonic()
+    redact("https://a/?r=" * 20 + "https://a/?token=abc")
+    deep = "https://a/?r=" + "%25" * 0 + "https%3A%2F%2Fa%2F%3Fr%3D" * 500 + "x"
+    redact(deep)
+    assert time.monotonic() - start < 1
+
+
+@pytest.mark.parametrize("line,want", [
+    ("Token: 3 left", "Token: [redacted]"),  # after a colon the value runs on: the price of catching phrases
+    ("token: abc123, expires: 2025-01-01, user: bob", "token: [redacted], expires: 2025-01-01, user: bob"),
+    ("{password: hunter2, user: bob}", "{password: [redacted], user: bob}"),
+    ("password: correct horse battery staple # do not commit", "password: [redacted] # do not commit"),
+    ("token := getToken(ctx); x := 1", "token := [redacted]; x := 1"),
+    ("set -e GITHUB_TOKEN\nls -la", "set -e GITHUB_TOKEN\nls -la"),
+    ("set -gx API_KEY\nrm -rf build", "set -gx API_KEY\nrm -rf build"),
+    ("set -l token (cat file)", "set -l token (cat file)"),
+    ("pwd=$(pwd)", "pwd=$(pwd)"),
+    ("local pwd=$PWD; cd /tmp", "local pwd=$PWD; cd /tmp"),
+    ("Driver=x;Uid=bob;Pwd=hunter2;", "Driver=x;Uid=bob;Pwd=[redacted];"),
+    ("ls Photos2026/HolidayInMaltaWithFamily/Day1", "ls Photos2026/HolidayInMaltaWithFamily/Day1"),
+])
+def test_cases_from_the_fifth_review(line, want):
+    assert redact(line) == want
+
+
+def test_the_fifth_review_s_idempotence_and_speed_cases():
+    import time
+
+    for line in ("https://a.com/?next=code=abc", "https://x.com/?sidt=ALWU2cs9+[redacted]&a=1"):
+        once = redact(line)
+        assert redact(once) == once and "abc" not in once and "ALWU" not in once
+    start = time.monotonic()
+    redact("https://a.com/" + ")" * 200000)
+    redact("[x](https://a.com/(" + ")" * 200000)
+    assert time.monotonic() - start < 2
+
+
+@pytest.mark.parametrize("line,secret", [
+    (("https://login.example.com/authorize?redirect_uri=https%3A%2F%2Fapp.example.com%2Fcb%3Fcode%3DSplxlOBeZQQYbYS6"
+      "WxSbIA%26gh%3Dghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123"), "SplxlOBe"),
+    ("https://a.com/?next=%2Fcb%3Fpassword%3Dhunter2%26k%3Dghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123", "hunter2"),
+    ("password: P@ss|w0rd!", "w0rd"), ("password: abc;def", "def"), ('password: abc"def ghi', "def"),
+    ("password: correct horse,battery staple", "battery"),
+    ("secret: correct horse battery staple", "horse"), ("auth: bob hunter2", "hunter2"),
+    ("credentials: bob hunter2", "hunter2"), ("PIN: 1234 5678", "5678"), ("WIFI_KEY: aa bb cc", "bb"),
+    ('{"user":"bob","pwd":"hunter2"}', "hunter2"), ("mysql --pwd hunter2", "hunter2"),
+    ("Seed phrase: abandon ability able", "ability"), ("recovery phrase is abandon ability", "abandon"),
+    ("set --export TOKEN abc123", "abc123"),
+])
+def test_leaks_found_in_the_sixth_review(line, secret):
+    assert secret not in redact(line), redact(line)
+
+
+def test_the_sixth_review_s_brackets_and_speed():
+    import time
+
+    assert redact("api_key=x-ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123").endswith("[redacted]")
+    once = redact("https://a.com/?token=abc=ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123")
+    assert redact(once) == once and not once.endswith("]]")
+    assert redact("{password=hunter2}") == "{password=[redacted]}"
+    start = time.monotonic()
+    redact("uid=a " * 33000)
+    redact("type=SYSCALL uid=0 gid=0 " * 8000)
+    assert time.monotonic() - start < 2
+
+
+@pytest.mark.parametrize("line,want", [
+    ("https://www.google.com/search?q=token:abc&x=1", "https://www.google.com/search?q=token:[redacted]&x=1"),
+    ("token:abc user:bob status:200", "token:[redacted] user:bob status:200"),
+    ("token: abc123 (expires tomorrow)", "token: [redacted]"),
+    ("INFO token: refreshed in 120ms (cache miss) at 10:00", "INFO token: [redacted]"),
+    ("My recovery phrase is stored in the safe", "My recovery phrase is stored in the safe"),
+    ("backup words: none written yet, ask Maria", "backup words: none written yet, ask Maria"),
+    ("The seed phrase is: abandon zoo", "The seed phrase is: [redacted]"),
+    ("| token: abc | other |", "| token: [redacted] | other |"),
+    ('os.environ["PWD"] = "/home/x"', 'os.environ["PWD"] = "/home/x"'),
+])
+def test_cases_from_the_seventh_review(line, want):
+    assert redact(line) == want
+    assert redact(want) == want
+
+
+@pytest.mark.parametrize("line,secret", [
+    ("seed phrase: also abandon ability able about above", "abandon"),
+    ("recovery words: check zoo zebra wrap", "zebra"),
+    ("Password:Tr0ub4dor&3", "&3"), ("password:hunter2;rest", "rest"), ("PASSWORD:abc|def", "def"),
+    ('{"Pwd": "hunter2"}', "hunter2"), ('{"PWD": "hunter2"}', "hunter2"), ("--Pwd hunter2", "hunter2"),
+    ("https://x.com/?x=AKIAIOSFODNN7EXAMPLE.tail", "tail"),
+])
+def test_leaks_found_in_the_eighth_review(line, secret):
+    out = redact(line)
+    assert secret not in out, out
+    assert redact(out) == out
+
+
+@pytest.mark.parametrize("line,secret", [
+    ("seed phrase: safe salad salmon salon salt", "salad"),
+    ("https://x.com/a?key=Tr0ub4dor:ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123", "Tr0ub4dor"),
+    ('"pwd": "$ecretPass1"', "ecretPass1"),
+])
+def test_leaks_found_in_the_ninth_review(line, secret):
+    out = redact(line)
+    assert secret not in out and redact(out) == out, out
+
+
+@pytest.mark.parametrize("line,want", [
+    ('echo "token:abc" > f; ls', 'echo "token:[redacted]" > f; ls'),
+    ("token:abc | grep x", "token:[redacted] | grep x"),
+    ("{token:abc,user:bob}", "{token:[redacted],user:bob}"),
+    ("(password:abc) next", "(password:[redacted]) next"),
+    ("token:abc&user=x status=ok", "token:[redacted]&user=x status=ok"),
+    ('os.environ["PWD"] = os.getcwd()', 'os.environ["PWD"] = os.getcwd()'),
+    ("env['PWD'] = cwd", "env['PWD'] = cwd"),
+    ('"PWD": "C:\\Users\\me"', '"PWD": "C:\\Users\\me"'),
+])
+def test_damage_found_in_the_ninth_review(line, want):
+    assert redact(line) == want
+
+
+def test_url_context_check_is_linear():
+    import time
+
+    start = time.monotonic()
+    redact("x?/token:z9;" * 17000)
+    assert time.monotonic() - start < 1
+
+
+@pytest.mark.parametrize("line,secret", [
+    ("password:Tr0ub'4dor", "4dor"), ('password:Tr0ub"4dor x', "4dor"),
+    ('{"pwd": 123456}', "123456"), ("'pwd': Hunter2", "Hunter2"),
+])
+def test_leaks_found_in_the_tenth_review(line, secret):
+    out = redact(line)
+    assert secret not in out and redact(out) == out, out
+
+
+def test_tenth_review_speed_and_prose():
+    import time
+
+    start = time.monotonic()
+    redact("token:x," * 25000)
+    redact("a apiKey:e, " * 5000)
+    assert time.monotonic() - start < 1.5
+    assert redact("seed phrase is lost") == "seed phrase is lost"
+    assert redact('os.environ["PWD"] = os.getcwd()') == 'os.environ["PWD"] = os.getcwd()'
+
+
+@pytest.mark.parametrize("line,want", [
+    ('He said "my wifi password:hunter2". Then left.', 'He said "my wifi password:[redacted]". Then left.'),
+    ('Is it "password:hunter2"? yes', 'Is it "password:[redacted]"? yes'),
+    ('<input value="password:abc"/>', '<input value="password:[redacted]"/>'),
+    ("echo 'password:abc'&& ls", "echo 'password:[redacted]'&& ls"),
+])
+def test_damage_found_in_the_eleventh_review(line, want):
+    assert redact(line) == want
+
+
+def test_a_very_long_value_goes_whole():
+    assert redact("password=" + "ab12" * 1250 + " next") == "password=[redacted] next"
+    assert redact("password:" + "ab12" * 1250 + " next") == "password:[redacted] next"
+
+
+def test_twelfth_review_long_quoted_values_and_quotes_before_symbols():
+    out = redact('password="' + "ab12 " * 1000 + '" next')
+    assert out == "password=[redacted] next" and redact(out) == out
+    out = redact('token="' + "aB3" * 1400 + '" user=bob')
+    assert redact(out) == out and "aB3" not in out
+    assert redact('password:ab"-cd') == "password:[redacted]"
+    assert redact('password:Tr0ub"#3x') == "password:[redacted]"

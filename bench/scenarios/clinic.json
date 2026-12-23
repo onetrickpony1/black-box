@@ -1,0 +1,18 @@
+{
+  "site": "clinic",
+  "scenarios": [
+    {
+      "id": "clinic-gp-earliest",
+      "request": "Book me a GP appointment, the earliest you can get",
+      "start": "/",
+      "owner": {"id_card": "123456M", "dob": "1988-04-02"},
+      "obstacles": ["emergency notice", "cookie notice", "service and doctor choice", "nearly every slot taken",
+                    "ID card format check", "date of birth check", "consent box"],
+      "checkpoint": {"name": "review", "match": {"service": "gp", "date": {"date": "+2"}, "time": "09:40",
+                                                "id_card": "123456M", "dob": "1988-04-02"}},
+      "ask_owner": {"kind": "approve", "action": "confirm",
+                    "say": "The earliest GP appointment at Bajja Family Clinic is on Friday at 09:40 with Dr Karl Bonnici (EUR 25). Shall I confirm it?"},
+      "final": {"action": "confirm"}
+    }
+  ]
+}

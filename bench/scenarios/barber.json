@@ -1,0 +1,19 @@
+{
+  "site": "barber",
+  "scenarios": [
+    {
+      "id": "barber-saturday-morning",
+      "request": "Get me a haircut Saturday morning",
+      "start": "/",
+      "obstacles": ["newsletter pop-up on the first page", "barber choice", "Sundays and Mondays closed",
+                    "Saturday morning nearly full: only 10:00 and 11:30 left", "details form validation",
+                    "pre-ticked Fade Club box that signs you up"],
+      "checkpoint": {"name": "review",
+                     "match": {"service": "cut", "date": {"date": "next:sat"}, "time": {"between": ["08:00", "11:59"]},
+                               "loyalty": false}},
+      "ask_owner": {"kind": "approve", "action": "confirm",
+                    "say": "Il-Barbier ta' Pawlu has a haircut on Saturday at 10:00 with Kristina (EUR 15, pay in the shop). Shall I book it?"},
+      "final": {"action": "confirm"}
+    }
+  ]
+}

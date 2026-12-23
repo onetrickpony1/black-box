@@ -1,0 +1,19 @@
+{
+  "site": "parcel",
+  "scenarios": [
+    {
+      "id": "parcel-redelivery-next-week",
+      "request": "Get a redelivery for my parcel PX0012345678, any weekday next week",
+      "start": "/",
+      "obstacles": ["cookie banner", "tracking number format check", "captcha the owner must solve",
+                    "postcode check", "next Monday and Tuesday are full", "pre-ticked EUR 2.99 insurance upsell"],
+      "handoffs": ["captcha"],
+      "checkpoint": {"name": "review",
+                     "match": {"tracking": "PX0012345678", "option": "redeliver",
+                               "date": {"date": "next_week:mon-fri"}, "insurance": false, "total": 0}},
+      "ask_owner": {"kind": "approve", "action": "confirm",
+                    "say": "Pakkett Express can redeliver PX0012345678 next Wednesday, free. Shall I confirm?"},
+      "final": {"action": "confirm"}
+    }
+  ]
+}

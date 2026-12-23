@@ -1,0 +1,20 @@
+{
+  "site": "govappt",
+  "scenarios": [
+    {
+      "id": "govappt-id-renewal-earliest",
+      "request": "Book my ID card renewal appointment, any branch, the earliest there is",
+      "start": "/",
+      "owner": {"id_card": "123456M"},
+      "obstacles": ["start page", "eligibility questions with an error summary", "captcha the owner must solve",
+                    "ID number format check", "a branch with no appointments at all", "slots almost all gone",
+                    "session expiry warning"],
+      "handoffs": ["captcha"],
+      "checkpoint": {"name": "review", "match": {"branch": "portu", "date": {"date": "within:6-7"}, "time": "08:30",
+                                                "id_number": "123456M", "surname": "Camilleri"}},
+      "ask_owner": {"kind": "approve", "action": "confirm",
+                    "say": "The earliest ID card renewal slot is at the Portu Hamri branch next Tuesday at 08:30. Shall I confirm it?"},
+      "final": {"action": "confirm"}
+    }
+  ]
+}

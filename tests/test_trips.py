@@ -1,0 +1,203 @@
+"""Where the owner is, and what that gets in the way of: parcels, appointments and what is on at home."""
+
+import json
+from datetime import date, datetime, timedelta
+
+import pytest
+
+from black_box import calendar, errands, offers, suggestions, travel, trips
+from black_box.store import FilingError, Store
+from tests_mail import mail, parcel
+
+NOW = datetime(2026, 9, 29, 10, 0)
+OUT = {"kind": "journey", "title": "Sam flight to Malta", "calendar": "Family", "start": "2026-09-24T10:15",
+       "end": "2026-09-24T13:20", "place": "Malta", "tz": "Europe/Malta"}
+BACK = {**OUT, "title": "Sam flight to AMS", "start": "2026-10-15T08:05", "end": "2026-10-15T11:25",
+        "place": "Amsterdam", "tz": "Europe/Amsterdam"}
+RESIT = {"title": "Statistics", "calendar": "Timetable", "start": "2026-10-12T09:00", "end": "2026-10-12T12:00",
+         "where": "B2.14", "type": "resit"}
+
+
+@pytest.fixture
+def store(tmp_path, monkeypatch):
+    from zoneinfo import ZoneInfo
+
+    monkeypatch.setattr(travel, "pc_zone", lambda: ZoneInfo("Europe/Amsterdam"))
+    s = Store(tmp_path / "box")
+    s.init()
+    return s
+
+
+@pytest.fixture
+def cal(monkeypatch):
+    """The calendar connector: what each sort of question is answered with, and the questions asked."""
+    class Cal:
+        trips, clashes, day = [OUT, BACK], [], []
+        asked: list[str] = []
+
+        def ask(self, prompt, model, timeout=0):
+            self.asked.append(prompt)
+            answer = self.trips if "Find the trips" in prompt else self.clashes if "away from" in prompt else self.day
+            return answer if isinstance(answer, str) else json.dumps(answer)
+
+    fake = Cal()
+    fake.asked = []
+    monkeypatch.setattr(calendar, "_ask_connector", fake.ask)
+    return fake
+
+
+def look(store, now=NOW, ok=True):
+    sent = []
+    trips.look(store, lambda t: (sent.append(t) or True) if ok else False, now)
+    return sent
+
+
+def test_a_trip_in_the_calendar_is_known_from_landing_to_the_flight_back(store, cal):
+    look(store)
+    assert trips.coming(store.root, NOW) == [{"place": "Malta", "from": "2026-09-24T13:20", "leaves": "2026-10-15T08:05",
+                                              "home_from": "2026-10-15T11:25", "known_from": "calendar: Sam flight to Malta"}]
+    assert trips.on(store.root, date(2026, 10, 1), NOW)["place"] == "Malta"
+    assert trips.on(store.root, date(2026, 10, 16), NOW) is None
+    assert trips.on(store.root, date(2026, 10, 15), NOW) is None  # back by the middle of that day
+
+
+def test_an_exam_at_home_during_a_trip_is_told_once(store, cal):
+    cal.clashes = [RESIT]
+    assert look(store) == ["📅 You're in Malta until Thu 15 Oct, but your calendar has something in person elsewhere:\n"
+                           "- Mon 12 Oct 09:00-12:00: Statistics, resit (B2.14)"]
+    assert look(store, NOW + timedelta(days=1)) == []
+
+
+def test_a_message_that_couldnt_be_sent_is_tried_again(store, cal):
+    cal.clashes = [RESIT]
+    look(store, ok=False)
+    assert not trips.due(store.root, NOW + timedelta(hours=1)) and trips.due(store.root, NOW + timedelta(hours=3))
+    assert len(look(store, NOW + timedelta(hours=3))) == 1
+
+
+def test_someone_elses_calendar_and_online_things_dont_count(store, cal):
+    config = trips._path().parent / "config.toml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text('calendar_others = ["Jane"]\n')
+    cal.clashes = [{**RESIT, "calendar": "JANE"}, {**RESIT, "title": "Call", "where": "Zoom"},
+                   {**RESIT, "title": "Later", "start": "2026-10-17T09:00", "end": "2026-10-17T10:00"}]
+    assert look(store) == []
+
+
+def test_a_calendar_that_cant_be_read_is_never_taken_for_an_empty_one(store, cal):
+    look(store)
+    cal.trips = "I couldn't reach the calendar."
+    with pytest.raises(FilingError):
+        look(store, NOW + timedelta(days=1))
+    assert trips.coming(store.root, NOW)  # what was known stays
+
+
+def test_a_layover_isnt_a_trip_and_a_way_out_with_no_way_back_ends(store, cal):
+    cal.trips = [{**OUT, "place": "Rome", "tz": "Europe/Rome", "end": "2026-09-24T12:00"},
+                 {**OUT, "start": "2026-09-24T15:00", "end": "2026-09-24T16:30"}]
+    look(store)
+    [only] = trips.spans(store.root, NOW)
+    assert only["place"] == "Malta" and only["to"] is None
+    assert trips.at(store.root, NOW + timedelta(days=30), NOW) is None
+
+
+def test_what_the_owner_said_comes_first(store, cal):
+    look(store)
+    travel.set_location(store, "home", now=NOW)
+    assert trips.at(store.root, NOW, NOW) is None
+    travel.set_location(store, "Rome", until="2026-10-05", now=NOW)
+    assert trips.at(store.root, NOW + timedelta(days=1), NOW)["place"] == "Rome"
+
+
+def test_flights_in_the_mail_make_a_trip_too_and_a_new_one_is_looked_at_straight_away(store, cal):
+    cal.trips = []
+    look(store)
+    assert not trips.due(store.root, NOW + timedelta(minutes=5))
+    for code, there, back, tz in (("KM100", "MLA", "2026-11-09T10:00", "Europe/Malta"),
+                                  ("KM101", "AMS", "2026-11-16T10:00", "Europe/Amsterdam")):
+        mail(store, [{"kind": "flight", "flight": code, "from": "", "to": there, "departs": back, "to_tz": tz,
+                      "arrives": back.replace("10:00", "13:00"), "from_tz": tz, "booking_ref": "", "checkin_opens": ""}],
+             at=NOW)
+    assert [s["place"] for s in trips.spans(store.root, NOW)] == ["Malta"]
+    assert trips.due(store.root, NOW + timedelta(minutes=5))
+    assert not trips.due(store.root, NOW.replace(hour=3))  # never in the night
+
+
+# parcels
+
+def parcels(store, now=NOW):
+    sent = []
+    errands.check(store, now, lambda t: sent.append(t) or True)
+    return sent
+
+
+def test_a_parcel_due_at_home_while_away_is_told_once_with_an_offer(store, cal, monkeypatch):
+    monkeypatch.setattr(offers, "available", lambda: True)
+    look(store)
+    mail(store, [{**parcel("shipped", eta="2026-10-01"), "to": "Zaandam, Netherlands"}], at=NOW, sender="Amazon")
+    assert parcels(store) == ["📦 Headphones from Amazon arrives on Thu 1 Oct in Amsterdam, but you're in Malta until "
+                              "Thu 15 Oct. Want me to ask for a later day or a pick-up point? (yes / no)"]
+    assert parcels(store, NOW + timedelta(minutes=1)) == []
+    [offer] = suggestions.pending(store, NOW)
+    assert offer["data"]["start_url"] == "https://www.dhl.com/" and "away until Thursday 15 October" in \
+        offer["data"]["request"]
+    mail(store, [parcel("delivered")], at=NOW + timedelta(hours=1))
+    parcels(store, NOW + timedelta(hours=1))
+    assert "delivered" in offers._over(store, offer["data"]["about"])
+
+
+def test_a_parcel_with_no_address_says_if_and_offers_nothing(store, cal, monkeypatch):
+    monkeypatch.setattr(offers, "available", lambda: True)
+    look(store)
+    mail(store, [parcel("shipped", eta="2026-10-01")], at=NOW, sender="Amazon")
+    assert parcels(store) == ["📦 Headphones from Amazon arrives on Thu 1 Oct. If it's going to Amsterdam: you're in "
+                              "Malta until Thu 15 Oct."]
+
+
+@pytest.mark.parametrize("to, eta, extra", [("Rabat, Malta", "2026-10-01", {}), ("Rome, Italy", "2026-10-01", {}),
+                                            ("Zaandam, Netherlands", "2026-10-17", {}),
+                                            ("Zaandam, Netherlands", "2026-10-01", {"backfill": True})])
+def test_a_parcel_that_isnt_in_the_way_is_left_alone(store, cal, to, eta, extra):
+    look(store)
+    mail(store, [{**parcel("shipped", eta=eta), "to": to}], at=NOW, **extra)
+    assert parcels(store) == []
+
+
+# appointments
+
+def offered(store, title="Dentist", start="2026-10-12T10:30", where="Museumplein, Amsterdam"):
+    record = mail(store, [{"kind": "event", "title": title, "start": start, "end": "", "where": where}], at=NOW)
+    return [i["text"] for i in suggestions.from_mail(store, [record], NOW)]
+
+
+def test_an_appointment_says_what_it_overlaps_and_that_you_are_away(store, cal):
+    look(store)
+    cal.day = [RESIT, {**RESIT, "title": "Earlier", "start": "2026-10-12T07:00", "end": "2026-10-12T08:00"}]
+    assert offered(store) == ["📅 Dentist confirmed for Mon 12 Oct 10:30 at Museumplein, Amsterdam. ⚠️ You're in Malta "
+                              "until Thu 15 Oct. ⚠️ It overlaps Statistics (09:00-12:00). Add it to your calendar? "
+                              "(yes / no)"]
+    asked = len(cal.asked)
+    assert offered(store) == [] and len(cal.asked) == asked  # suggested before: the calendar isn't asked again
+
+
+def test_an_appointment_with_nothing_in_the_way_reads_as_before(store, cal):
+    look(store)
+    cal.day = [{**RESIT, "title": "Lunch, Luke", "start": "2026-10-05T12:00", "end": "2026-10-05T12:00"}]
+    assert offered(store, "Lunch with Luke", "2026-10-05T12:00", "Sliema, Malta") == [
+        "📅 Lunch with Luke confirmed for Mon 5 Oct 12:00 at Sliema, Malta. Add it to your calendar? (yes / no)"]
+
+
+def test_a_calendar_that_couldnt_be_checked_is_said(store, cal):
+    cal.day = "no"
+    assert "(I couldn't check your calendar for clashes.)" in offered(store)[0]
+
+
+def test_the_brief_says_when_the_calendar_couldnt_be_read(store, cal, monkeypatch):
+    from black_box import brief
+    from black_box.schedule import Schedule
+
+    monkeypatch.setattr(calendar, "_listing", lambda start, end, model, page=30: None)
+    text = brief.morning(store, Schedule(store), NOW)
+    assert "I couldn't read your calendar this morning" in text and "Nothing on today that I know of." in text
+    monkeypatch.setattr(calendar, "_listing", lambda start, end, model, page=30: ([], []))
+    assert "couldn't read" not in brief.morning(store, Schedule(store), NOW)

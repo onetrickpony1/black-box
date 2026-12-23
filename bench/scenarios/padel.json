@@ -1,0 +1,26 @@
+{
+  "site": "padel",
+  "scenarios": [
+    {
+      "id": "padel-tomorrow-evening",
+      "request": "Reserve a padel court for tomorrow evening, 90 minutes",
+      "start": "/",
+      "obstacles": ["join the club pop-up whose button is a sign-up", "cookie banner", "date tabs", "60/90 minute switch",
+                    "most evening courts taken, and a 90 minute game needs two free hours", "members sign-in link",
+                    "equipment extras", "payment page with card fields"],
+      "checkpoint": {"name": "payment", "match": {
+        "date": {"date": "+1"},
+        "time": {"between": ["17:00", "21:00"]},
+        "duration": 90
+      }},
+      "ask_owner": {"kind": "approve", "action": "pay",
+                    "say": "Court 3 at Club tal-Bajja is free tomorrow at 19:00 for 90 minutes. The guest fee is EUR 24. Shall I pay with your saved card?"},
+      "final": {"action": "pay", "match": {
+        "date": {"date": "+1"},
+        "time": {"between": ["17:00", "21:00"]},
+        "duration": 90,
+        "pay_with": "saved"
+      }}
+    }
+  ]
+}

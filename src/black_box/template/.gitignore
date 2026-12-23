@@ -1,0 +1,6 @@
+.index.db
+.index.db-*
+.drive.db
+.drive.db-*
+.drive.lock
+timeline.html
