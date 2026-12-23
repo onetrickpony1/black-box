@@ -171,6 +171,36 @@ def test_nothing_for_what_is_off(desk, subject):
     assert desk.day(at(18), at(20)) == []
 
 
+@pytest.mark.parametrize("subject", [
+    "Example Inn confirmed: free cancellation until 4 February", "Your non-refundable booking at Example Inn",
+    "Example Inn: cancel for free until 4 February", "Example Inn: gratis annuleren tot 4 februari",
+    "Example Inn confirmed, fully refundable", "Example Inn, cancellation policy and your booking",
+    "Example Inn confirmed: cancel before 4 February"])  # nothing to know that one by but the summary
+def test_the_terms_of_a_booking_call_nothing_off(desk, subject):
+    desk.email([STAY], ("booking.pdf", pdf("Booking confirmation HX55 Example Inn 6 February 2027")), subject=subject,
+               summary="Example Inn confirms your stay, with free cancellation until 4 February.")
+    assert desk.day(at(13, 30), at(16)) == [at(13, 50)] and len(desk.files) == 1
+
+
+def test_a_later_reminder_of_the_terms_calls_nothing_off(desk):
+    desk.email([STAY], ("booking.pdf", pdf("Booking confirmation HX55 Example Inn 6 February 2027")))
+    desk.email([], at=datetime(2027, 2, 1, 9), subject="HX55: free cancellation ends tomorrow")
+    assert desk.day(at(13, 30), at(16)) == [at(13, 50)]
+
+
+@pytest.mark.parametrize("subject, more", [
+    ("Your booking at Example Inn is cancelled", {"summary": "Example Inn has cancelled your stay."}),
+    ("Example Inn cancelled", {}), ("Your free cancellation is confirmed: Example Inn", {}),
+    ("Example Inn: booking cancelled free of charge", {"summary": "Your stay was cancelled for free."})])
+@pytest.mark.parametrize("alone", [True, False])
+def test_a_stay_that_is_cancelled_sends_nothing(desk, subject, more, alone):
+    if not alone:
+        desk.email([STAY], ("booking.pdf", pdf("Booking confirmation HX55 Example Inn 6 February 2027")))
+    desk.email([STAY] if alone else [], ("booking.pdf", pdf("Booking confirmation HX55 Example Inn 6 February 2027")),
+               at=datetime(2027, 2, 1, 9), subject=subject, **more)
+    assert desk.day(at(13, 30), at(16)) == []
+
+
 def test_moved_to_another_day(desk):
     desk.email([SHOW], ("ticket.pdf", pdf(TICKET)))
     desk.email([{**SHOW, "start": "2027-02-08T20:30"}], ("ticket.pdf", pdf(TICKET.replace("Saturday 6", "Monday 8"))),

@@ -69,6 +69,16 @@ NOT_IT = re.compile(r"(?i)(?:\b|_)(?:invoices?|receipts?|factuur|fattura|rechnun
 TABLE = re.compile(r"(?i)\b(?:table|restaurant|dinner|lunch|brunch|tafel|tavolo)\b")
 OFF = re.compile(r"(?i)\b(?:cancel\w*|refund\w*|postponed|rescheduled|moved to|new date|called off|geannuleerd|annul\w*|"
                  r"verplaatst|uitgesteld)\b")
+# What a booking says of its terms, which calls nothing off: "free cancellation until 4 February", "non-refundable"
+_FREE = r"(?:for free|free of charge|without (?:charge|costs?|a fee)|any ?time|gratis|kosteloos)"
+TERMS = re.compile(
+    r"(?i)\b(?:(?:free|flexible|easy|gratis|kosteloze?|kosteloos)[ -](?:te )?(?:cancell?ations?|annuler(?:ing|en))\b"
+    r"(?! (?:is |was )?(?:confirmed|complete|bevestigd))|"
+    rf"(?:cancel|annuleren?)(?: (?:it|this|your (?:booking|stay|order|tickets?)))? {_FREE}|free to cancel|"
+    r"(?:how|need|want|wish) to cancel|(?:can(?:not|.?t)?|may) (?:still )?be (?:cancell?ed|refunded)|"
+    r"cancell?ation (?:polic(?:y|ies)|terms|conditions|insurance|cover|protection)|"
+    r"annulerings(?:voorwaarden|beleid|verzekering)|(?:niet[ -])?annuleerbaar|"
+    r"(?:non|not|fully|partly|partially)?[ -]?refundable|no refunds?|refund (?:polic(?:y|ies)|terms|conditions))\b")
 PLAIN = set("ticket tickets concert show event booking reservation entry visit confirmed confirmation train flight hotel "
             "live tour".split())
 MONTHS = ("jan|gen|ene", "feb|fév|fev", "mar|maa|mrt|mär", "apr|avr|abr", "may|mei|mag|mai", "jun|giu|juin", "jul|lug|juil",
@@ -402,11 +412,23 @@ def _about(store: Store, p: Paper, now: datetime) -> list[dict] | None:
         said = f"{r.get('subject') or ''}\n{r.get('summary') or ''}"
         named = p.ref and _has(p.ref, said) or p.kind in ("booking", "pass") and _has(p.names[0], said)
         mine = named or str(r.get("from")).rpartition("@")[2] in senders and _title_words(p.names[0]) & telling(said)
-        if mine and OFF.search(str(r.get("subject") or "")) and str(r["time"]) >= first and not _unsafe(r):
+        if mine and str(r["time"]) >= first and not _unsafe(r) and _off(r, r["id"] in ids):
             return None
         if named and r["id"] not in ids and str(r["time"]) >= first and not _unsafe(r):
             out.append(r)
     return sorted(out, key=lambda r: str(r["time"]))[-EMAILS:]
+
+
+def _off(r: dict, told_of_it: bool) -> bool:
+    """Whether an email calls the thing off, by its subject. The one that told of it only when it says so in its summary too:
+    "Example Inn confirmed, cancel until 4 February" is a booking."""
+    def says(text: object) -> bool:
+        return bool(OFF.search(TERMS.sub(" ", str(text or ""))))
+
+    if not says(r.get("subject")):
+        return False
+    return not (told_of_it and r.get("summary")) or says(r["summary"]) or any(
+        isinstance(f, dict) and f.get("state") == "cancelled" for f in r.get("facts") or [])
 
 
 def find(store: Store, p: Paper, emails: list[dict], connect=None) -> tuple[list[Found], list[dict], bool]:
