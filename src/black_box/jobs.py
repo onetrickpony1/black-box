@@ -390,30 +390,38 @@ def late_replies(store: Store, schedule: Schedule, now: datetime) -> bool:
     return rewrite_if_replied_late(store, at.date() - timedelta(days=1), model=load_config().diary_model) is not None
 
 
+def _word(text: str, program: bool = False) -> str:
+    """One word of an ExecStart line, whatever is in it: systemd splits the line at spaces, and % and $ mean something to it
+    ($ not in the program's own path)."""
+    text = text.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
+    return f'"{text if program else text.replace("$", "$$")}"'
+
+
 def install_timer(root: Path) -> str:
     if not sys.platform.startswith("linux"):
         return "The timer is for Linux. Run `black-box tick` every minute with your system's scheduler instead."
     units = Path.home() / ".config" / "systemd" / "user"
     units.mkdir(parents=True, exist_ok=True)
+    python, data = _word(sys.executable, program=True), _word(str(root))
     (units / f"{UNIT}.service").write_text(
         "[Unit]\nDescription=black-box reminders and daily jobs\n\n[Service]\nType=oneshot\n"
         # a oneshot has no time limit: a tick stuck on a dead mount or a lock would stop every reminder for good
         "TimeoutStartSec=1h\n"
-        f"ExecStart={sys.executable} -m black_box --data {root} tick\n", encoding="utf-8")
+        f"ExecStart={python} -m black_box --data {data} tick\n", encoding="utf-8")
     (units / f"{UNIT}.timer").write_text(
         "[Unit]\nDescription=black-box every minute\n\n[Timer]\nOnCalendar=*-*-* *:*:00\nPersistent=true\n\n"
         "[Install]\nWantedBy=timers.target\n", encoding="utf-8")
     (units / f"{DRIVE_UNIT}.service").write_text(
         "[Unit]\nDescription=black-box reads the drive for a while\n\n[Service]\nType=oneshot\nNice=10\n"
         "IOSchedulingClass=idle\n"
-        f"ExecStart={sys.executable} -m black_box --data {root} drive --minutes 10\n", encoding="utf-8")
+        f"ExecStart={python} -m black_box --data {data} drive --minutes 10\n", encoding="utf-8")
     (units / f"{DRIVE_UNIT}.timer").write_text(
         "[Unit]\nDescription=black-box drive reading, hourly\n\n[Timer]\nOnCalendar=hourly\n"
         "RandomizedDelaySec=300\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n", encoding="utf-8")
     (units / f"{PRESENCE_UNIT}.service").write_text(
         "[Unit]\nDescription=black-box notes when you are at the computer (keyboard and mouse in use or not)\n"
         "PartOf=graphical-session.target\nAfter=graphical-session.target\n\n[Service]\n"
-        f"ExecStart={sys.executable} -m black_box presence\nRestart=on-failure\nRestartSec=30\n\n"
+        f"ExecStart={python} -m black_box presence\nRestart=on-failure\nRestartSec=30\n\n"
         "[Install]\nWantedBy=graphical-session.target\n", encoding="utf-8")
     from . import at_boot
 

@@ -49,6 +49,16 @@ def _active(unit: str) -> bool:
         return False  # no systemd here (WSL, a container)
 
 
+def _last_run_failed(service: str) -> bool:
+    """A timer goes on being active while every run of its service fails."""
+    try:
+        result = subprocess.run(["systemctl", "--user", "show", service, "--property=Result", "--value"], capture_output=True,
+                                text=True, check=False, timeout=10).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result not in ("", "success")
+
+
 def check(root: Path, cfg: Config, sure: bool = True) -> list[tuple[bool | None, str]]:
     """(ok, line) pairs, in the order they matter: True fine, False wrong, None an extra that isn't set up. sure: as in
     report."""
@@ -65,8 +75,13 @@ def check(root: Path, cfg: Config, sure: bool = True) -> list[tuple[bool | None,
                            "settings. Put those right first, then run black-box doctor again"))
     if sys.platform.startswith("linux"):
         for unit in ("black-box-tick.timer", "black-box-drive.timer"):
-            active = _active(unit)
+            active, name = _active(unit), unit.removesuffix(".timer")
             what = "reminders, the brief and mail" if "tick" in unit else "reading the drive"
+            if active and _last_run_failed(f"{name}.service"):
+                out.append((False, f"{unit} is running, but its last run failed, and it does {what}: journalctl --user -u {name} "
+                                   "-n 20 says why. If the data folder was moved, or has a space or a % in its path, run "
+                                   "black-box install-timer again"))
+                continue
             out.append((active, f"{unit} is running ({what})" if active else
                         f"{unit} isn't running, and it does {what}: run black-box install-timer"))
         from . import at_boot
