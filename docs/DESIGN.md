@@ -226,7 +226,7 @@ Each night every sense writes `senses/<name>/<day>.jsonl` (mail keeps its own re
 | plex | watch history from a Plex server on your network, over its API with a Plex token | needs a token |
 | calendar | Google Calendar, through the Google Calendar connector (or a private iCal address). Plans, not proof you were there | found |
 | steam | play sessions from the Steam machine | later |
-| presence | when you were at the computer: a small watcher (`black-box presence`) asks the Wayland desktop to say when keyboard and mouse have been idle for 5 minutes, and logs active and away to `presence.jsonl` | found (Wayland) |
+| presence | when you were at the computer: a small watcher (`black-box presence`) asks the Wayland desktop to say when keyboard and mouse have been idle for 5 minutes, and logs active and away to `presence.jsonl`, with a "here" every ten minutes in between | found (Wayland) |
 | mail | the inboxes of your Gmail accounts, read-only over IMAP every five minutes: who wrote, the subject and a summary (see Mail) | found, needs an app password per account |
 | machine | what the computer did on its own: each systemd user timer's runs, failures and output from the journal. Busy timers are summed up in one line | found |
 
@@ -853,7 +853,8 @@ can't be reached. `timeline.html` shows the first and folds the second away.
 
 When you started and stopped comes only from what you did yourself: messages you sent, time at the computer from
 the presence watcher, and the Claude prompts you typed, commits and changed files while you were at it. Agents'
-work while you were away is marked so, and calendar entries are plans, so neither counts. What the scheduled timers did goes in a last section, "The
+work while you were away is marked so, and calendar entries are plans, so neither counts. While you are there
+the watcher says so every ten minutes, so after a crash or a power cut the time before it ends at the last of those. What the scheduled timers did goes in a last section, "The
 computer on its own". A reply to the evening check-in that arrives after 23:45, or after midnight, still reaches
 that day's page: the diarist reads what arrived before 04:00 the next morning, and at 04:00 the tick writes
 yesterday's page again if a reply came in after it was written. A day with nothing of yours

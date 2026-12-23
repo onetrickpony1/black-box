@@ -16,11 +16,61 @@ def test_presence_turns_the_log_into_spans_within_the_day(tmp_path):
     for when, state in [("2026-12-17T23:30:00", "active"), ("2026-12-18T00:20:00", "away"),
                         ("2026-12-18T09:00:00", "active"), ("2026-12-18T09:00:30", "away"),  # under a minute
                         ("2026-12-18T09:05:00", "active"), ("2026-12-18T09:05:00", "active"),
-                        ("2026-12-18T11:40:00", "stop"), ("2026-12-18T23:50:00", "active")]:
+                        ("2026-12-18T11:40:00", "stop"), ("2026-12-18T23:50:00", "active"),
+                        ("2026-12-19T00:30:00", "away")]:
         presence.record(state, datetime.fromisoformat(when), log)
     log.write_text(log.read_text() + "not json\n")
     spans = [(e.time.strftime("%H:%M"), e.data["until"][11:16]) for e in presence_sense.collect(DAY, tmp_path, log)]
     assert spans == [("00:00", "00:20"), ("09:05", "11:40"), ("23:50", "00:00")]
+
+
+def _spans(day, log, **now):
+    return [(f"{e.time:%H:%M}", e.data["until"][11:16]) for e in presence_sense.collect(day, log.parent, log, **now)]
+
+
+def test_a_crash_or_power_cut_doesnt_make_you_there_until_midnight_nor_on_the_days_it_was_off(tmp_path):
+    log = tmp_path / "presence.jsonl"
+    for when, state in [("2026-12-14T09:00:00", "active"), ("2026-12-14T12:00:00", "away"),
+                        ("2026-12-14T14:00:00", "active"),  # the power goes, and comes back three days later
+                        ("2026-12-17T09:00:00", "active"), ("2026-12-17T10:00:00", "stop")]:
+        presence.record(state, datetime.fromisoformat(when), log)
+    assert _spans(date(2026, 12, 14), log) == [("09:00", "12:00")]
+    assert _spans(date(2026, 12, 15), log) == [] and _spans(date(2026, 12, 16), log) == []
+    assert _spans(date(2026, 12, 17), log) == [("09:00", "10:00")]
+
+
+def test_with_nothing_after_it_only_today_can_still_be_going_on(tmp_path, monkeypatch):
+    log = tmp_path / "presence.jsonl"
+    presence.record("active", datetime(2026, 12, 18, 20, 0), log)
+    monkeypatch.setattr(presence_sense, "_started", lambda now: datetime(2026, 12, 18, 8, 0))
+    assert _spans(DAY, log, now=datetime(2026, 12, 18, 23, 45)) == [("20:00", "23:45")]  # the journal's usual time
+    monkeypatch.setattr(presence_sense, "_started", lambda now: None)  # a computer that can't tell
+    assert _spans(DAY, log, now=datetime(2026, 12, 18, 23, 45)) == [("20:00", "23:45")]
+    # off at 20:10 and on again at 22:00 with nobody logged in, so the watcher hasn't written a line
+    monkeypatch.setattr(presence_sense, "_started", lambda now: datetime(2026, 12, 18, 22, 0))
+    assert _spans(DAY, log, now=datetime(2026, 12, 18, 23, 45)) == []
+    assert _spans(DAY, log, now=datetime(2026, 12, 20, 9, 0)) == [] and _spans(date(2026, 12, 19), log) == []  # nor on later days
+
+
+def test_after_a_crash_you_were_there_until_the_last_time_the_watcher_said_so(tmp_path, monkeypatch):
+    log = tmp_path / "presence.jsonl"
+    for when, state in [("2026-12-18T14:00:00", "active"), ("2026-12-18T14:10:00", "here"),
+                        ("2026-12-18T16:20:00", "here")]:
+        presence.record(state, datetime.fromisoformat(when), log)
+    monkeypatch.setattr(presence_sense, "_started", lambda now: datetime(2026, 12, 18, 8, 0))
+    assert _spans(DAY, log, now=datetime(2026, 12, 18, 16, 27)) == [("14:00", "16:27")]  # going on
+    assert _spans(DAY, log, now=datetime(2026, 12, 18, 23, 45)) == [("14:00", "16:20")]  # it was asleep since
+    assert _spans(DAY, log, now=datetime(2026, 12, 20, 9, 0)) == [("14:00", "16:20")]
+    presence.record("active", datetime(2026, 12, 20, 9, 0), log)
+    assert _spans(DAY, log) == [("14:00", "16:20")] and _spans(date(2026, 12, 19), log) == []
+
+
+def test_working_on_past_midnight_is_the_whole_evening_before_you_ever_go_away(tmp_path):
+    log = tmp_path / "presence.jsonl"
+    for when, state in [("2026-12-18T22:00:00", "active"), ("2026-12-18T23:55:00", "here"), ("2026-12-19T00:05:00", "here")]:
+        presence.record(state, datetime.fromisoformat(when), log)
+    assert _spans(DAY, log, now=datetime(2026, 12, 19, 0, 10)) == [("22:00", "00:00")]
+    assert _spans(date(2026, 12, 19), log, now=datetime(2026, 12, 19, 0, 10)) == [("00:00", "00:10")]
 
 
 def test_the_wayland_wire_format():
@@ -109,6 +159,7 @@ def test_presence_status_says_what_the_watcher_last_wrote(tmp_path):
     presence.record("away", datetime(2026, 12, 14, 17, 55), log)
     log.open("a").write("not json\n")  # a line cut short is passed over
     assert presence.last_change(log) == ("away", datetime(2026, 12, 14, 17, 55))
+    presence.record("here", datetime(2026, 12, 14, 18, 20), log)  # no change
     assert presence.describe(presence.last_change(log), now) == (
         "Away from the computer since 17:55 today (the last keyboard or mouse use)")
     assert presence.describe(("stop", datetime(2026, 12, 13, 23, 10)), now) == (
@@ -199,6 +250,26 @@ def test_after_waking_with_no_idle_notice_you_count_from_the_wake():
         clocks.run(60)
         tracker.tick()
     assert written == [("away", "10:00"), ("active", "11:00")]
+
+
+def test_while_you_stay_the_watcher_says_so_now_and_then_and_never_while_you_are_away():
+    clocks = _Clocks(datetime(2026, 12, 18, 10, 0))
+    written = []
+    tracker = presence.Tracker(lambda state, when: written.append((state, f"{when:%H:%M}")), 300,
+                               wall=clocks.wall, mono=clocks.monotonic)
+
+    def minutes(n):
+        for _ in range(n):
+            clocks.run(60)
+            tracker.tick()
+
+    minutes(25)
+    clocks.run(60)
+    tracker.change("away")
+    minutes(30)
+    tracker.change("active")
+    minutes(10)
+    assert written == [("here", "10:10"), ("here", "10:20"), ("away", "10:21"), ("active", "10:56"), ("here", "11:06")]
 
 
 def test_the_connection_ticks_while_nothing_happens():

@@ -7,8 +7,9 @@ wire protocol itself, so it needs no extra package. It reads nothing you type: t
 
 The log is ``presence.jsonl`` in the config folder, one line per change: ``{"time": ..., "state": ...}``, where
 state is ``active`` (input again, or the watcher started with you logged in), ``away`` (the time of your last
-input before going idle) or ``stop`` (the watcher stopped: logout, shutdown). The ``presence`` sense turns it into
-spans of time at the computer.
+input before going idle) or ``stop`` (the watcher stopped: logout, shutdown). While you stay, a ``here`` is added
+every HERE_SECONDS, which is no change: after a crash or a power cut it says until when you were there. The
+``presence`` sense turns the log into spans of time at the computer.
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from pathlib import Path
 IDLE_SECONDS = 300
 POLL_SECONDS = 60  # how often the watcher looks at the clocks when nothing happens
 SLEEP_SECONDS = 30  # the wall clock running this far ahead of the monotonic one means the computer slept
+HERE_SECONDS = 600  # how often "still here" is written down
 LOG_NAME = "presence.jsonl"
 KEEP_DAYS = 60  # the log keeps this many days; the journal has copied out what it needs by then
 
@@ -87,14 +89,15 @@ def last_change(path: Path | None = None) -> tuple[str, datetime] | None:
     path = path or log_path()
     try:
         with path.open("rb") as f:
-            f.seek(max(0, f.seek(0, os.SEEK_END) - 4096))
+            f.seek(max(0, f.seek(0, os.SEEK_END) - 32768))  # days of "here" and no change
             lines = f.read().decode("utf-8", errors="replace").splitlines()
     except OSError:
         return None
     for line in reversed(lines):
         try:
             entry = json.loads(line)
-            return str(entry["state"]), datetime.fromisoformat(entry["time"])
+            if entry["state"] != "here":
+                return str(entry["state"]), datetime.fromisoformat(entry["time"])
         except (ValueError, KeyError, TypeError):
             continue
     return None
@@ -235,6 +238,7 @@ class Tracker:
         self.state = "active"
         self.woke: datetime | None = None
         self.last_wall, self.last_mono = wall(), mono()
+        self.noted = self.last_wall  # when the log last said that you are here
 
     def tick(self) -> None:
         now, mono = self.wall(), self.mono()
@@ -246,7 +250,10 @@ class Tracker:
         elif self.woke is not None and (now - self.woke).total_seconds() >= self.idle + POLL_SECONDS:
             # no "idle" since waking, so the keyboard or mouse has been in use since then
             self.write("active", self.woke)
-            self.state, self.woke = "active", None
+            self.state, self.woke, self.noted = "active", None, now
+        elif self.state == "active" and (now - self.noted).total_seconds() >= HERE_SECONDS:
+            self.write("here", now)
+            self.noted = now
         self.last_wall, self.last_mono = now, mono
 
     def change(self, state: str) -> None:
@@ -261,6 +268,7 @@ class Tracker:
         else:
             self.woke = None
             self.write("active", now)
+            self.noted = now
         self.state = state
 
 
