@@ -2,6 +2,45 @@
 
 ## Unreleased
 
+### Security
+- **A web page can't mislead an errand's check by changing the browser's own functions.** What is under the mouse and in the box
+  in use is now read apart from the page's scripts, also inside web components. What a page can still do is in
+  `docs/DESIGN.md`. (#12)
+- **Return in a text box asks first in two more cases:** when it presses a button that stands elsewhere on the page, and when it
+  sends a form that has no button, such as a newsletter box. Search boxes don't ask. (#13)
+- **Booking forms and sign-in boxes in another site's frame follow the same rules as the page itself.** A "Confirm booking" in one needs
+  your yes, and no password is typed there. When a frame can't be read, a click in it asks first. (#11)
+- **"Accept all and place order" needs your yes.** Only the cookie banner's own words are excused, so "Accept all terms" and
+  "Buy cookies" ask too. (#41)
+- **The copied sign-ins of an errand that was cut off are always deleted,** also when the computer was off for days. (#43)
+- **More passwords and codes are taken out.** Those after "passwords:", "pw:", "Passwort:" or "alarm code:", in a sentence ("my
+  password's x", "the PIN for my card is 4821"), on the line under "Password", in a table's password column, every one in a
+  list ("passwords: x, y and z"), and passwords of several words that begin with "old" or "new". Also SendGrid, PyPI and age
+  keys and Stripe's webhook secrets. Run `black-box scrub` once: it clears them from the day records you already have (#62).
+- **A password in a text file you send no longer turns up in search.** The file itself is kept as you sent it. The search
+  index is made again once by itself, so the first search after updating takes longer. A password in a note's title is taken
+  out too (#29).
+- **`send_files` looks into more files for a password.** A Markdown file that was filed as a document, a text under any other
+  name, and what came attached to an email. An attachment that is left out is named, and you can open it in Gmail (#14).
+- **The question before a Signal message shows exactly what is sent.** An address could be hidden behind a link, and invisible
+  characters could change how it read (#24).
+- **A "yes" that waited while the chat was busy counts from when you sent it.** It could be taken as the answer to an email, a
+  message or a reminder question that was posted after it. Needs a wrong-number of the same day; with an older one nothing
+  changes (#63).
+- **Who sent an email is read from the address in its brackets.** An email could put a payment company's address in its name,
+  without quotes, and be taken for that company: it could settle a debt, close something you wait for, or get your reply. The
+  address Gmail checks now always counts, also for where a reply goes. An email that names several senders, or none, files
+  no receipt, bill or ticket and settles nothing. You are still told about it. (#26)
+- **The warning on a bill from someone new is there when it should be.** One friend at Gmail no longer makes every Gmail address
+  known, nor does a domain that only ends like another one, a forged email or an unreadable address. It is also there when
+  several bills come in one message, and when a stranger writes about a bill you already had. Payment companies and other
+  domains that many people share now count by their whole address, so you may see the warning a little more often. (#30)
+- **A restored data folder is yours alone, and `!forget` works in it.** The restore steps in `docs/CONFIGURATION.md` now keep other
+  users out and take away `origin`, which held the history from before the restore, so that `!forget` left it behind.
+  `!forget` now deletes such leftovers itself. For a folder you restored earlier, run `black-box init`, then `git -C ~/BlackBox
+  remote remove origin`, and delete `box.bundle`: it is everything without encryption. Every command now also writes files that
+  only you can read, whatever the file you sent allowed. (#35)
+
 ### Privacy
 - **Errands use your Firefox sign-ins only when you say so.** `errand_signins` is now off by default. To keep it as it was, put
   `errand_signins = true` in `config.toml`.
@@ -591,3 +630,105 @@
 - A sender written as `Borg, Maria <maria@...>` (a comma in the name, no quotes) is known by name and address
   instead of being shown as "someone".
 - Codes with a letter prefix ("G-482913 is your Google verification code") are taken out like plain ones.
+- **"No" to an errand's question is only a refusal when there is something to refuse.** "Do you have a loyalty card?" can be answered
+  with no and the errand goes on, "no starter" can be one of the choices, and "cancel it" to "Cancel the membership?" is asked
+  again. A choice that begins with a no never allows a last step. (#21)
+- **When an errand's question can't be sent, what you tell the errand next still reaches it.** The errand hears that nobody was asked
+  and asks once more. (#45)
+- **Mail from while an inbox couldn't be read is told once it can.** After days with the computer off or a refused password,
+  important mail up to 3 days old alerts between 09:00 and 21:00 with the day it came, and older mail is in the next digest. Its
+  receipts are filed and its bills kept: pressing ones come in one message, the rest wait for the brief. Nothing filed before
+  the update is told again, and neither is old mail you move into the inbox. (#28)
+- **The second payment on one booking is asked about.** A deposit and the rest, each with an invoice of its own, were taken for one
+  purchase when the second was not larger, and it was left out of your spending without a word. (#36)
+- **"Free cancellation" no longer calls a booking off.** Subjects such as "Example Inn confirmed: free cancellation until 4
+  February" or "non-refundable" kept the booking from being sent on the day. (#37)
+- **HTML emails without a closing head tag are read**, where they used to be empty. (#38)
+- **A price with small raised cents is right.** "12" with a raised "50" was read as 1250, and is now 12.50. (#55)
+- **Accented letters in a subject or a sender's name survive** when an older program sent them as plain Latin-1. Emails filed
+  before keep the subject they had. (#56)
+- **Your own git settings stay out of the data folder.** With a global ignore file, a PDF or a log could be missing from the history,
+  so from the backups, and `!forget` left it in the inbox while it said that it was gone. Signed commits or a commit hook made a
+  filing fail. (#48)
+- **`!forget` no longer deletes earlier day records.** A page title with a line separator in it made it drop that visit from the day's
+  record, however long ago it was, and search never found it. The chat's own conversation is read the right way too. (#31)
+- **`!forget` never brings back what you deleted.** A deleted fact came back when another was added after it, a deleted receipt came
+  back in the ledger when another was filed, and a photo came back when the same one was filed again. It now follows each change
+  since, so it also gives back a note that was moved to any folder. (#46)
+- **`!forget` does all of the data folder or nothing.** A file whose name isn't UTF-8 stopped it halfway, with the conversation cut and
+  the files still there. Such a file goes like any other now. If something else stops it, the folder is put back as it was, and the
+  message names the file. What can't be cleared after that (the search index, the conversation) is said and doesn't hold up the rest.
+  New files get a name that every program can read. (#58)
+- **A name is one note, however its accents are written.** "Élodie" could get a second page when the accent was a character of its own,
+  as Macs often write it, and names in Hindi lost their vowel signs. Notes with such a cut-up name are still found. (#57)
+- **A file with a long name in Chinese, Hindi and the like is kept,** under a shorter name with its extension. (#59)
+- **When a note is moved, the links to it follow,** in `facts.md` and in the other notes. Forgetting it afterwards left its fact in
+  `facts.md`. That also works for notes moved earlier. (#60)
+- **A backup has what you wrote by hand.** A note written or changed in an editor since the last filing was left out, and nothing said
+  so. (#61)
+- **A second delivery try is told.** When a parcel goes out for delivery again on a later day, you hear it that day too, whether or
+  not an email said the first try failed. A second email on the same day stays quiet. (#22)
+- **A part payment no longer counts as the whole.** When a company writes that EUR 50.00 of a EUR 300.00 bill came in, the bill stays
+  on the list with EUR 250.00, and one message says so. A payment that could be for bills of different amounts, or is in another
+  currency, closes none of them. (#32)
+- **One payment closes one bill.** Two unpaid months of the same amount no longer both leave the list on one receipt, nor when the
+  receipt, the company's email and your own word tell of the same payment. The bill whose number is in the receipt goes first,
+  else the oldest, and a receipt with another invoice's number closes neither. (#34)
+- **"She paid me 20" and PayPal's email about it are one payment.** An email within a day of your telling, for the same amount, settles
+  nothing more. "What does Nina owe me?" says that it was taken that way, in case it was another payment. (#50)
+- **"Undo that" takes back your own last change to what is owed,** not a payment read from an email in the meantime, and it keeps
+  that payment. With a name ("no, Nina didn't pay") it still takes back an email's. (#51)
+- **"What left my account in November?" has every charge.** Subscriptions charged again since, weekly ones and those you have
+  cancelled are all there, from the receipts and the mail. A charge that was due but that nothing shows is said apart, as not
+  sure. (#52)
+- **A refund you wait for in "€" is matched when it comes,** also for what you were waiting for already. A currency that can't be read is
+  refused in the chat; from an errand, the refund is asked about when it comes. (#53)
+- **A subscription taken on the 31st stays on the 31st.** After 28 February it is expected on 31 March again, in "what leaves my
+  account?" and in the monthly message. One that was last taken in a short month before this version is put right with its next
+  charge. (#54)
+- **Events near midnight are on the right day.** With an iCal address, an event kept in another time zone than the computer's could
+  be listed a day early or late, so "what's on tonight?" could miss it. Each is now on the computer's day. (#4)
+- **Cancelled events are left out with an iCal address too,** also one cancelled day of a repeating event. (#9)
+- **An iCal address that stops working is said.** When it no longer exists, refuses, or gives a sign-in page, and still does an hour
+  later, you get one message by day that says what to do, once more after a day, and one when it works again. The last copy of the
+  calendar is used for a week at most, and the brief then says that it couldn't read it. A page that isn't a calendar never replaces
+  that copy, and trips known already stay when the calendar can't be read. (#10)
+- **Two stays in a row are one trip.** The second of two hotels, one ending on the day the other begins, was ignored, so you were taken
+  to be home halfway and asked "Home again?". A stay by train just before or after a flight counts too. (#5)
+- **When you leave is told on the clock where you are.** Far from home the chat could be given the wrong hour and even the wrong day
+  for your flight home. It now gets the time there, and when you're home on home's clock, and is told which is which. "You're in Tokyo
+  until Wed" has the right day as well, and a place you say you're in counts from that moment. (#15)
+- **Changing someone's birthday leaves other people's reminders alone.** Sam's new date also cancelled the reminder of Sam Vella. A
+  yearly reminder of your own about it ("order a cake for Sam's birthday") stays as well. (#7)
+- **A flight moved to another day is only on the new one.** The old day no longer gives a check-in message, a line in the brief or a
+  change to the time zone there. The same goes for a stay, and for the papers sent for either. (#6)
+- **After a crash or a power cut the journal keeps to what it knows** (#8). It said you were at the computer until midnight, and
+  all day on the days it was off. The presence watcher now writes down every ten minutes that you are still there, and the time
+  before a crash ends at the last of those. That starts when the watcher next starts (at your next login); until then the
+  stretch before a crash is left out.
+- **A mistake in `config.toml` no longer takes all of the chat's tools away** (#17). Only what needs a setting stops, and says
+  why. The brief still comes, without the calendar. `black-box doctor` names what stops, and no longer tells you to run `init`
+  when it can't read where your data folder is.
+- **The Sunday digest leaves no day out** (#18). What you spent on a Sunday evening was in no digest, and one that ran after
+  midnight lost a day more. It now counts the seven whole days before it, Sunday to Saturday. What you spend on the Sunday itself
+  is in the next one. The first digest after this update counts the Sunday before it a second time.
+- **A moved data folder is noticed** (#19). The chat went on with the old folder's path, so its tools didn't start, or filed
+  into the old copy. `doctor` and `init` say so now, and `black-box posted --install` puts the paths right.
+- **The timers work with a space, a `%` or a `$` in the data folder's path** (#23): run `black-box install-timer` once if yours has
+  one. `doctor` also says when a timer runs but what it starts fails.
+- A job given a later time after it ran, such as the brief moved from 09:00 to 10:00 at 09:30, no longer runs twice that day, and
+  the chat names the next day (#39). One that was given up that day still runs at its new time.
+- A reminder for weekdays set on a Friday evening for "tomorrow" starts on the Monday, not on the Saturday (#40).
+- A `profile_model` or `errand_model` of the wrong kind is named by `doctor` and left out. It stopped the profile with an
+  error (#44).
+- **Documents on the drive wait while it is away.** When the drive wasn't mounted for a few hours, or hung, the documents
+  waiting to be read were given up on for good and search never found them. Now nothing is read or forgotten until it is back. What was
+  given up on this way before is read again after the update (PDFs without any text too, once), and a document that can't be
+  opened gets three more tries each week. PDFs also wait for `pdftotext` to be installed. (#33)
+- **A drive that isn't there is said.** With a mistake in `drive_dir`, or no `~/iCloud`, `black-box drive` said nothing and
+  `black-box doctor` called it fine. Both now say that the folder isn't there, is empty or doesn't answer, and which setting names
+  it. Doctor no longer waits for a drive that hangs. (#42)
+- **A list keeps an item that is only an emoji, or has a [[link]] in it.** The first was never written down, and the second
+  left the list at the next change. Those that still stand below a list are back on it. (#47)
+- **A file on the drive is found whatever its capitals and accents.** "ħamrun", "Ħamrun" and "hamrun" all find the folder Ħamrun,
+  also when a Mac wrote the name. (#49)
