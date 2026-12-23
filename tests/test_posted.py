@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta
 
 import pytest
 
-from black_box import calendar, forget, posted
+from black_box import calendar, doctor, forget, posted
 from black_box.cli import main
 from black_box.config import Config
 from black_box.schedule import wrong_number_sender
@@ -66,6 +66,54 @@ def test_an_older_folder_keeps_its_own_settings(tmp_path):
     assert main(["--data", str(root), "posted", "--install"]) == 0
     settings = json.loads((root / ".claude" / "settings.json").read_text())
     assert settings["model"] == "opus" and "Stop" in settings["hooks"] and posted.installed(root)
+
+
+@pytest.mark.parametrize("copied", [False, True])
+def test_after_a_move_doctor_says_so_and_install_puts_the_paths_right(tmp_path, capsys, copied):
+    import shutil
+
+    old, new = tmp_path / "old box", tmp_path / "Sam's disk" / "box"
+    Store(old).init()
+    file = old / ".claude" / "settings.json"
+    mine = {"type": "command", "command": "echo --data /elsewhere"}
+    settings = json.loads(file.read_text())
+    settings["hooks"]["UserPromptSubmit"].append({"hooks": [mine]})
+    file.write_text(json.dumps(settings))
+    new.parent.mkdir()
+    (shutil.copytree if copied else shutil.move)(old, new)
+    said = "\n".join(line for ok, line in doctor.check(new, Config()) if ok is False)
+    assert f"set up for another folder, {old}" in said and "posted --install" in said
+    assert not posted.installed(new) and not posted.loads_tools(new)
+    main(["--data", str(new), "init"])
+    assert "black-box posted --install" in capsys.readouterr().out
+    assert main(["--data", str(new), "posted", "--install"]) == 0
+    assert "Added" in capsys.readouterr().out
+    assert posted.installed(new) and posted.loads_tools(new) and posted.elsewhere(new) == ""
+    lines = [line for ok, line in doctor.check(new, Config()) if ok]
+    assert "The chat is shown what black-box posts in it" in lines and "The chat has black-box's tools from the start" in lines
+    server = json.loads((new / ".mcp.json").read_text())["mcpServers"]["black-box"]
+    assert server["args"] == ["-m", "black_box", "--data", str(new), "mcp"] and server["alwaysLoad"] is True
+    [[hook], [other]] = [g["hooks"] for g in json.loads((new / ".claude" / "settings.json").read_text())["hooks"]["UserPromptSubmit"]]
+    assert other == mine and str(old) not in hook["command"]
+    posted.record("⏰ Call the bank")
+    ran = subprocess.run(hook["command"], shell=True, input='{"session_id": "s1"}', capture_output=True, text=True, cwd=new)
+    assert "Call the bank" in ran.stdout
+    main(["--data", str(new), "posted", "--install"])
+    main(["--data", str(new), "init"])
+    assert capsys.readouterr().out == f"Already there.\n{new} is already set up.\n"
+
+
+@pytest.mark.parametrize("folder", ["{root}", '"{root}"', "$HOME/link", "~/link/", "={root}"])
+def test_a_path_written_another_way_is_still_this_folder(tmp_path, folder):
+    root = tmp_path / "box"
+    Store(root).init()
+    (tmp_path / "home" / "link").symlink_to(root)
+    file = root / ".claude" / "settings.json"
+    # without --data the settings say which folder it is
+    for given in (f"--data {folder.format(root=root)} ".replace("--data =", "--data="), ""):
+        hook = {"type": "command", "command": f"python -m black_box {given}posted || true"}
+        file.write_text(json.dumps({"hooks": {"UserPromptSubmit": [{"hooks": [hook]}]}}))
+        assert posted.installed(root) and not posted.install(root)
 
 
 def test_an_event_the_owner_doesnt_have_is_left_out_until_they_say_so(monkeypatch):

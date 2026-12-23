@@ -196,10 +196,14 @@ def _main(argv: list[str] | None) -> int:
         root, sure = Config().data.resolve(), bool(os.environ.get("BLACK_BOX_DATA"))
 
     if args.command == "init":
+        from . import posted
         from .store import Store
 
         made = Store(root).init()
         print(f"Created in {root}: {', '.join(made)}" if made else f"{root} is already set up.")
+        if other := posted.elsewhere(root):
+            print(f"Its chat still works in another folder, {other}. If you moved it here, run: black-box posted --install, "
+                  "and black-box install-timer")
         return 0
     if args.command == "presence":
         from .presence import describe, last_change, run

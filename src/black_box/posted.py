@@ -266,12 +266,63 @@ def _settings(root: Path) -> Path:
     return root / ".claude" / "settings.json"
 
 
-def installed(root: Path) -> bool:
+# the folder after --data in the hook's command, as a shell reads it: one word, with quotes in it or not
+FOLDER = re.compile(r"""(--data(?:=|\s+))((?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s'"\\;|&])+)""")
+
+
+def _read_settings(root: Path) -> object:
     try:
-        hooks = json.loads(_settings(root).read_text(encoding="utf-8")).get("hooks") or {}
-    except (OSError, ValueError, AttributeError):
-        return False
-    return "black_box" in json.dumps(hooks.get("UserPromptSubmit") or []) if isinstance(hooks, dict) else False
+        return json.loads(_settings(root).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _hooks(data: object) -> list[dict]:
+    """black-box's hooks among the chat's settings, the parts themselves, so they can be changed in place."""
+    hooks = data.get("hooks") if isinstance(data, dict) else None
+    groups = hooks.get("UserPromptSubmit") if isinstance(hooks, dict) else None
+    found = [h for g in (groups if isinstance(groups, list) else []) if isinstance(g, dict)
+             for h in (g.get("hooks") if isinstance(g.get("hooks"), list) else [])]
+    return [h for h in found if isinstance(h, dict) and "black_box" in str(h.get("command"))]
+
+
+def _other(folder: str, root: Path) -> bool:
+    return Path(os.path.expandvars(folder)).expanduser().resolve() != Path(root).resolve()
+
+
+def _hook_elsewhere(hook: dict, root: Path) -> str:
+    """The folder this hook is for when that isn't root, as after root was moved or copied, else "". Without --data it is
+    whatever the settings say."""
+    found = FOLDER.search(str(hook["command"]))
+    try:
+        folder = "".join(shlex.split(found[2])) if found else ""
+    except ValueError:
+        folder = ""
+    return folder if folder and _other(folder, root) else ""
+
+
+def _tools_elsewhere(server: dict, root: Path) -> tuple[int, str]:
+    """The same for the chat's tools: where the folder is among the server's args, and the folder."""
+    args = server.get("args") if isinstance(server.get("args"), list) else []
+    for n, arg in enumerate(args):
+        if arg == "--data" and n + 1 < len(args) and _other(str(args[n + 1]), root):
+            return n + 1, str(args[n + 1])
+        if str(arg).startswith("--data=") and _other(str(arg)[7:], root):
+            return n, str(arg)[7:]
+    return -1, ""
+
+
+def elsewhere(root: Path) -> str:
+    """The other folder that the chat in this one is set up for: `init` writes the full path into the hook and .mcp.json, and
+    neither moves with the folder. "" when both are for this one."""
+    return _tools_elsewhere(_server(root)[1], root)[1] or next(
+        filter(None, (_hook_elsewhere(h, root) for h in _hooks(_read_settings(root)))), "")
+
+
+def installed(root: Path) -> bool:
+    """Whether the chat runs the hook, for this folder."""
+    hooks = _hooks(_read_settings(root))
+    return bool(hooks) and not any(_hook_elsewhere(h, root) for h in hooks)
 
 
 def _server(root: Path) -> tuple[dict, dict]:
@@ -285,32 +336,43 @@ def _server(root: Path) -> tuple[dict, dict]:
 
 
 def loads_tools(root: Path) -> bool:
-    """Whether the chat has black-box's tools from the start, or first has to look each one up."""
-    return _server(root)[1].get("alwaysLoad") is True
+    """Whether the chat has black-box's tools from the start, for this folder, or first has to look each one up."""
+    server = _server(root)[1]
+    return server.get("alwaysLoad") is True and not _tools_elsewhere(server, root)[1]
 
 
 def load_tools(root: Path) -> bool:
-    """Turns that on in the data folder's .mcp.json, keeping all else in it. False when it was on, or there is no
-    entry to change."""
+    """Turns that on in the data folder's .mcp.json, and has them work in this folder, keeping all else in it. False when
+    that was so, or there is no entry to change."""
     from .store import Store
 
     store = Store(root)
     with store.locked():
         data, server = _server(root)
-        if not server or server.get("alwaysLoad") is True:
+        if not server or loads_tools(root):
             return False
         server["alwaysLoad"] = True
+        at, folder = _tools_elsewhere(server, root)
+        if folder:
+            server["args"][at] = str(root) if server["args"][at] == folder else f"--data={root}"
         _write(root / ".mcp.json", json.dumps(data, indent=2, ensure_ascii=False) + "\n")
-        store.commit("The chat has its tools from the start")
+        store.commit("The chat's tools work in this folder" if folder else "The chat has its tools from the start")
     return True
 
 
 def install(root: Path) -> bool:
-    """Adds the hook to the data folder's settings, keeping all else in them. False when it was there."""
+    """Adds the hook to the data folder's settings, or has the one there work for this folder, keeping all else in them.
+    False when that was so."""
     if installed(root):
         return False
     file = _settings(root)
     data = json.loads(file.read_text(encoding="utf-8")) if file.exists() else {}
+    if hooks := _hooks(data):
+        for hook in hooks:
+            if _hook_elsewhere(hook, root):
+                hook["command"] = FOLDER.sub(lambda m: m[1] + shlex.quote(str(root)), hook["command"], count=1)
+        _write(file, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+        return True
     # "|| true": a hook that fails with exit code 2 would keep the owner's message from Claude
     command = shlex.join([sys.executable, "-m", "black_box", "--data", str(root), "posted"]) + " || true"
     data.setdefault("hooks", {}).setdefault("UserPromptSubmit", []).append(

@@ -62,7 +62,8 @@ them. `posted.py` notes each one that got through in `posted.jsonl` in the confi
 `UserPromptSubmit` hook in the data folder's `.claude/settings.json` runs `black-box posted`, whose output Claude Code
 adds to the owner's message. Each conversation gets each message once, and a new one starts with the last day's. The
 hook can never hold a message back: it always exits with 0. `init` adds it to a new data folder,
-`black-box posted --install` to an older one, and `doctor` says when it is missing. A message whose reminder is done, whose
+`black-box posted --install` to an older one, and `doctor` says when it is missing. Its command has the folder's full path,
+as the server in `.mcp.json` has: once the folder is moved `doctor` says so, and `posted --install` puts both right. A message whose reminder is done, whose
 bill is settled or whose question is answered says so after the line, and an open reminder's line has its id.
 
 **What else comes with a message.** The same hook adds what the owner's message is about, so the chat needn't look for it

@@ -73,6 +73,16 @@ If an account stops working, the chat tells you once it has lasted, then every t
 once the mail has gone unread for three hours, so waking the computer before the Wi-Fi is back says nothing. Revoking
 the app password in your Google account stops black-box reading that account.
 
+## Moving the data folder
+
+The chat's settings in the folder and the timers hold its full path, so after a move (or a backup restored to another place):
+
+1. Set `data_dir` to the new place, and `folder` in the black-box chat's `[[resident]]` in wrong-number's `config.toml`.
+2. Run `black-box posted --install` and `black-box install-timer`.
+3. Run `claude` once in the new folder, accept the question about trusting it, and restart wrong-number.
+
+`black-box doctor` names whatever still points at the old place.
+
 ## Backups
 
 **They need their passphrase.** The first backup makes one in `~/.config/black-box/backup-passphrase`. Keep a copy

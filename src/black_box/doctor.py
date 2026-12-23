@@ -153,6 +153,10 @@ def _chat(root: Path) -> list[tuple[bool | None, str]]:
     from . import posted
 
     out: list[tuple[bool | None, str]] = [_resident(root), _instructions(root)]
+    if other := posted.elsewhere(root):
+        out.append((False, f"The chat in {root} is set up for another folder, {other}, as after a move: its tools don't start, or "
+                           "file things there. Run black-box posted --install and black-box install-timer"))
+        return out
     seen = posted.installed(root)
     out.append((seen, "The chat is shown what black-box posts in it" if seen else
                 "The chat doesn't see what black-box posts in it: run black-box posted --install"))
