@@ -692,7 +692,9 @@ def build(root: Path) -> FastMCP:
     def money_leaving(month: str = "") -> dict[str, object]:
         """What leaves the owner's bank account in a month (YYYY-MM; this one when empty): subscriptions, monthly bills,
         bills that will be collected again and the fixed payments they told you, with what has gone already. For "what
-        leaves my account this month?", "how much do I need on my account?". Say the total and which amounts aren't known;
+        leaves my account this month?", "what left my account in November?", "how much do I need on my account?".
+        due_but_not_seen: charges that were due, but no email or receipt shows them, with the latest amount: say those
+        apart, as not sure, and never in the total. Say the total and which amounts aren't known;
         never guess one or add up currencies. You can't see the account itself."""
         from .money import month as leaving
 

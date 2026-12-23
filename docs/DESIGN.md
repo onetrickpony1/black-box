@@ -453,6 +453,9 @@ and the receipts ledger.
   plan or a credit the amount is unknown. Currencies are never added up together.
 - **Counted once.** A fixed payment whose words all appear in exactly one subscription counts instead of it. With more than
   one match they all count, and the chat says so.
+- **What has gone.** For the days gone by, `money_leaving` takes each charge from the ledger and the charge facts in the mail
+  records, those of cancelled subscriptions too, and counts two emails about one charge once. A charge that was due but that
+  nothing shows is listed apart, as not sure.
 - **No repeats.** On the day the message goes out, the brief leaves out its line about a payment the message covers.
 - `leave_out` takes a fixed payment out of the message, but it still counts when the owner asks. `!forget` takes out fixed
   payments added in that time and puts changed ones back.

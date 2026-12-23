@@ -23,8 +23,8 @@ from datetime import date, datetime, timedelta
 
 from . import bills, mailreceipts
 from .errands import (
-    DOMAIN, LINES_OF, OVERDUE, PERIODS, _anchor, _day, _key, _load, _money, _save, _service, _step, _subs_state, _when,
-    is_live, label, next_charge)
+    DOMAIN, LINES_OF, OVERDUE, PERIODS, _anchor, _day, _event_of, _facts, _find_charged, _fits, _key, _load, _mail, _money,
+    _receipts, _row_event, _save, _service, _step, _subs_state, _when, is_live, label, next_charge)
 from .store import FilingError, Store
 
 FILE = "money.json"
@@ -36,6 +36,9 @@ EVERY = (*PERIODS, "quarterly")
 OFTEN = {"weekly": "a week", "monthly": "a month", "quarterly": "every three months", "yearly": "a year"}
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 NAMES_SHOWN = 8
+WRITTEN_LATE = 7  # days between a charge and the email about it
+ONE_CHARGE = 3  # the same amount in two emails this many days apart is one charge
+AROUND = 10  # days a charge may be off the day it was expected, and 3 for a weekly one
 COUNT = {2: "two", 3: "three", 4: "four", 5: "five"}
 
 
@@ -495,10 +498,109 @@ def spent(store: Store, start: date, end: date, by: str = "category") -> dict[st
     return out
 
 
+def _apart(a: str, b: str) -> int:
+    return abs((date.fromisoformat(a) - date.fromisoformat(b)).days)
+
+
+def _taken(store: Store, subs: list[dict], first: date, end: date, now: datetime) -> list[dict]:
+    """What the receipts and the emails show was taken for these subscriptions from first to end, and the bills of those
+    that no charge is ever seen of. `of` has the keys of the subscriptions it can be: more than one when nothing tells
+    them apart."""
+    by_mail, by_file = _receipts(store)
+    files, events = set(), []
+    for row in store.ledger():
+        file = mailreceipts._sidecar(row.get("file", ""))
+        files.add(file)
+        if ev := _row_event(row, by_file.get(file), now, True):
+            events.append((ev, ""))
+    until = datetime.combine(end + timedelta(days=WRITTEN_LATE), datetime.max.time())
+    for r in _mail(store.root, until, (end - first).days + WRITTEN_LATE):
+        receipt = by_mail.get(str(r.get("msgid"))) or {}
+        if mailreceipts._sidecar(str(receipt.get("file") or "")) not in files:  # else it is in the ledger
+            events += [(ev, r["id"]) for fact in _facts(r, "charge") if (ev := _event_of(fact, r, None, now))]
+    out: list[dict] = []
+    for ev, email in events:
+        got, bill, amount = ev["at"][:10], ev["state"] == "upcoming", ev["amount"]
+        day = ev["date"] if ev["date"] and ev["date"] <= got and not bill else got
+        if not first.isoformat() <= day <= end.isoformat() or ev["trial_ends"] >= day \
+                or ev["state"] not in ("paid", "upcoming"):
+            continue
+        sub = _find_charged(subs, ev)
+        fits = [sub] if sub else [s for s in subs if _fits(s, ev)]
+        near = sub and amount and sub.get("amount") and abs(amount - sub["amount"]) <= 0.3 * sub["amount"]
+        if not fits or not (_service(ev["item"]) or ev["period"] or ev.get("category") == "subscriptions" or near):
+            continue  # something else from that company
+        if bill and (sub is None or sub.get("last_charged") != ""):
+            continue  # its charges are what counts
+        of = {s["key"] for s in fits}
+        if email and any(c["of"] & of and c["email"] != email and _apart(c["date"], day) <= (AROUND if bill else ONE_CHARGE)
+                         and (bill or None in (c["amount"], amount) or abs(c["amount"] - amount) < 0.005) for c in out):
+            continue  # a second email about one charge
+        out.append({"date": day, "name": name_of(sub or ev), "amount": amount, "currency": ev["currency"], "of": of,
+                    "email": email, "bill": bill})
+    return out
+
+
+def _expected(sub: dict, first: date, end: date, today: date) -> list[date]:
+    """The days from first to end, before today, on which a subscription was due by its last charge: back to when it was
+    first heard of, and on from there while it still counts."""
+    last, period = _day(sub.get("last_charged")), sub.get("period", "")
+    if last is None or period not in PERIODS:
+        return []
+    anchor, since = _anchor(sub, last), _day(sub.get("since")) or last
+    days, day = [], _back(last, period, anchor)
+    while day > since and day >= first:
+        days.append(day)
+        day = _back(day, period, anchor)
+    if _counts(sub, today):
+        renews = _day(sub.get("renews")) or last  # a longer time was paid for
+        days += [d for d in _walk(last, period, anchor, renews, today - timedelta(days=1)) if d > last]
+    return [d for d in days if first <= d <= end]
+
+
+def _back(day: date, period: str, anchor: int) -> date:
+    if period == "weekly":
+        return day - timedelta(weeks=1)
+    before = day.replace(day=1, year=day.year - 1) if period == "yearly" else day.replace(day=1) - timedelta(days=1)
+    return before.replace(day=min(anchor, monthrange(before.year, before.month)[1]))
+
+
+def _gone(store: Store, first: date, end: date, today: date, now: datetime) -> tuple[list[dict], list[dict]]:
+    """What left the account from first to end, and the charges that were due then but that no email or receipt shows."""
+    fixed, subs = _state(store)["fixed"], _subs(store)
+    ended = [{"key": key, **was} for key, was in (_subs_state(store.root).get("cancelled") or {}).items()
+             if was.get("merchant") and key not in {s["key"] for s in subs}]
+    replaced = _replaced(fixed, subs) | {s["key"] for f in fixed for s in _same_as(f, ended)}
+    wide = timedelta(days=AROUND)
+    seen = [c for c in _taken(store, subs + ended, first - wide, end + wide, now) if not c["of"] <= replaced]
+    unseen = []
+    for s in subs:
+        if s["key"] in replaced:
+            continue
+        mine = [c for c in seen if s["key"] in c["of"]]
+        bill = not s.get("last_charged")
+        day, amount = (s.get("billed"), s.get("amount")) if bill else (s["last_charged"], s.get("last_amount"))
+        if day and not any(c["date"] == day or _apart(c["date"], day) <= ONE_CHARGE and c["amount"] in (None, amount)
+                           for c in mine):
+            mine.append({"date": day, "name": name_of(s), "amount": amount, "currency": s.get("currency"), "bill": bill,
+                         "of": {s["key"]}})
+            seen.append(mine[-1])
+        unseen += [{"date": d.isoformat(), "name": name_of(s), "currency": s.get("currency"),
+                    "amount": s.get("last_amount") if s.get("times") != 0 else None} for d in _expected(s, first, end, today)
+                   if all(_apart(c["date"], d.isoformat()) > (3 if s["period"] == "weekly" else AROUND) for c in mine)]
+    gone = [{"date": c["date"], "name": c["name"], "amount": c["amount"], "currency": c["currency"],
+             **({"only_the_bill_was_seen": True} if c["bill"] else {})}
+            for c in seen if first.isoformat() <= c["date"] <= end.isoformat()]
+    gone += [{"date": d.isoformat(), "name": f["name"], "amount": f.get("amount"), "currency": f.get("currency"),
+              "as_the_owner_said": True} for f in fixed for d in _dates(f, first, min(end, today - timedelta(days=1)))]
+    return sorted(gone, key=lambda g: g["date"]), sorted(unseen, key=lambda g: g["date"])
+
+
 def month(store: Store, which: str = "", now: datetime | None = None) -> dict[str, object]:
     """For "what leaves my account this month?": what is still to come and what went already. which: YYYY-MM, or "" for
     this month."""
-    today = _today(store, now or datetime.now())
+    now = now or datetime.now()
+    today = _today(store, now)
     try:
         first = date.fromisoformat(f"{which.strip()[:7]}-01") if which.strip() else today.replace(day=1)
     except ValueError:
@@ -518,18 +620,9 @@ def month(store: Store, which: str = "", now: datetime | None = None) -> dict[st
     if by_hand:
         out["to_pay_themselves"] = [row(p) for p in by_hand]
     if first <= today:
-        fixed = _state(store)["fixed"]
-        replaced = _replaced(fixed, _subs(store))
-        subs = [s for s in _subs(store) if s["key"] not in replaced]
-        gone = [{"date": s["last_charged"], "name": name_of(s), "amount": s.get("last_amount"), "currency": s.get("currency")}
-                for s in subs if first.isoformat() <= (s.get("last_charged") or "") <= end.isoformat()]
-        gone += [{"date": s["billed"], "name": name_of(s), "amount": s.get("amount"), "currency": s.get("currency"),
-                  "only_the_bill_was_seen": True} for s in subs if not s.get("last_charged")
-                 and first.isoformat() <= (s.get("billed") or "") <= end.isoformat()]
-        gone += [{"date": d.isoformat(), "name": f["name"], "amount": f.get("amount"), "currency": f.get("currency"),
-                  "as_the_owner_said": True} for f in fixed
-                 for d in _dates(f, first, min(end, today - timedelta(days=1)))]
-        out["gone_already"] = sorted(gone, key=lambda g: g["date"])
+        out["gone_already"], unseen = _gone(store, first, end, today, now)
+        if unseen:
+            out["due_but_not_seen"] = unseen
     out["fixed_payments"] = [{k: f.get(k) for k in ("name", "amount", "currency", "every", "day") if f.get(k)}
                              for f in _state(store)["fixed"]]
     return out

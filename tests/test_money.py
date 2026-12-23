@@ -9,6 +9,7 @@ import pytest
 from black_box import errands, jobs, mentions, money
 from black_box.schedule import Schedule
 from black_box.store import FilingError, Store
+from tests_mail import mail
 
 NOW = datetime(2026, 12, 20, 10, 0)
 
@@ -160,6 +161,67 @@ def test_this_month_says_what_went_and_what_is_to_come(store):
     assert [p["name"] for p in got["gone_already"]] == ["rent", "Telco internet", "Telco mobile", "Robo Pro", "Robo Max"]
     with pytest.raises(FilingError):
         money.month(store, "next", NOW)
+
+
+def taken(store, merchant, day, amount=9.99, item="", state="paid", recurring="monthly", **more):
+    mail(store, [{"kind": "charge", "merchant": merchant, "item": item, "amount": amount, "currency": "EUR",
+                  "recurring": recurring, "state": state}], at=datetime.fromisoformat(f"{day}T08:00"), sender=merchant, **more)
+
+
+def went(got):
+    return [(p["date"], p["name"], p["amount"]) for p in got["gone_already"]]
+
+
+def test_a_month_gone_by_has_what_was_charged_again_since(store):
+    money.set_fixed(store, "rent", 700, "2026-10-01", now=NOW - timedelta(days=90))
+    for day in ("2026-10-05", "2026-11-05", "2026-12-05"):
+        taken(store, "Streamio", day)
+    taken(store, "Streamio", "2026-11-06", subject="Your receipt")  # a second email about the same charge
+    taken(store, "Streamio", "2026-11-20", state="failed")
+    errands.refill(store, NOW)
+    got = money.month(store, "2026-11", NOW)
+    assert went(got) == [("2026-11-01", "rent", 700), ("2026-11-05", "Streamio", 9.99)] and "due_but_not_seen" not in got
+    assert went(money.month(store, now=NOW))[1:] == [("2026-12-05", "Streamio", 9.99)]
+
+
+def test_a_weekly_one_is_there_each_week_also_from_receipts(store):
+    for day in ("2026-12-01", "2026-12-08", "2026-12-15"):
+        taken(store, "Veg Box", day, 12.0, recurring="weekly")
+    store.file_receipt("", "Veg Box", "2026-12-08", 12.0, "EUR", "groceries")  # the same, photographed
+    store.file_receipt("", "Veg Box", "2026-12-10", 55.0, "EUR", "groceries")  # something else from them
+    errands.refill(store, NOW)
+    assert went(money.month(store, now=NOW)) == [(f"2026-12-{d}", "Veg Box", 12.0) for d in ("01", "08", "15")]
+
+
+def test_a_cancelled_one_still_left_the_account_then(store):
+    taken(store, "Streamio", "2026-11-05")
+    errands.refill(store, NOW)
+    errands.forget_subscription(store, "Streamio", NOW)
+    assert went(money.month(store, "2026-11", NOW)) == [("2026-11-05", "Streamio", 9.99)]
+    assert went(money.month(store, now=NOW)) == []
+
+
+def test_a_charge_nothing_shows_is_said_apart_and_never_as_gone(store):
+    fill(store, sub("Streamio", amount=9.99, last="2026-12-01", since="2026-10-01"),
+         sub("Late", amount=5.0, last="2026-11-08", since="2026-11-08"))
+    taken(store, "Streamio", "2026-10-30", account="me@example.com")  # the bank was two days early
+    got = money.month(store, "2026-11", NOW)
+    assert went(got) == [("2026-11-08", "Late", 5.0)] and "due_but_not_seen" not in got
+    fill(store, sub("Streamio", amount=9.99, last="2026-12-02", since="2026-08-02"), sub("Late", amount=5.0, last="2026-11-08",
+                                                                                      since="2026-11-08"))
+    got = money.month(store, "2026-09", NOW)
+    assert got["gone_already"] == [] and got["due_but_not_seen"] == [
+        {"date": "2026-09-02", "name": "Streamio", "currency": "EUR", "amount": 9.99}]
+    assert [p["date"] for p in money.month(store, now=NOW)["due_but_not_seen"]] == ["2026-12-08"]
+
+
+def test_the_owners_word_counts_instead_in_a_month_gone_by_too(store):
+    for day in ("2026-11-05", "2026-12-05"):
+        taken(store, "Streamio", day)
+    errands.refill(store, NOW)
+    money.set_fixed(store, "Streamio", 10.99, "2026-11-05", now=NOW)
+    got = money.month(store, "2026-11", NOW)
+    assert went(got) == [("2026-11-05", "Streamio", 10.99)] and "due_but_not_seen" not in got
 
 
 def test_leave_out_covers_a_fixed_payment(store):
