@@ -157,6 +157,46 @@ def test_slugs_keep_maltese_letters():
     assert slug("!!!") == "untitled"
 
 
+def test_slugs_keep_accents_and_vowel_signs_that_are_their_own_character():
+    assert slug("E\u0301lodie") == slug("\u00c9lodie") == "\u00e9lodie"
+    assert slug("Z\u0307ebbug\u0307") == slug("Żebbuġ") == "żebbuġ"
+    assert slug("हिन्दी की किताब") == "हिन्दी-की-किताब"
+    assert slug("❤️ gifts, 1️⃣ first") == "gifts-1-first"  # what styles an emoji is no letter
+
+
+def test_a_name_is_one_note_however_its_accents_are_written(box):
+    from black_box import people
+    one = box.file_note("people", "\u00c9lodie Camilleri", "Plays the harp").path
+    assert box.file_note("people", "E\u0301lodie Camilleri", "Likes tea").path == one
+    assert people.find(box, "E\u0301lodie").title == "\u00c9lodie Camilleri"
+    assert len(list((box.root / "people").glob("*.md"))) == 1
+
+
+def test_a_note_whose_name_was_cut_up_before_is_still_found(box):
+    from black_box import lists, people
+    def old(kind, stem, title, text):
+        path = box.root / kind / f"{stem}.md"
+        path.write_text(f'---\ntitle: "{title}"\nkind: "{kind}"\n---\n# {title}\n\n{text}\n')
+        return path
+    elodie = old("people", "e-lodie", "E\u0301lodie", "## 2026-12-01\n\nPlays the harp")
+    hindi = old("notes", "ह-न-द", "हिन्दी", "## 2026-12-01\n\nLessons on Monday")
+    epicerie = old("lists", "e-picerie", "E\u0301picerie", "- [ ] milk")
+    assert box.file_note("people", "\u00c9lodie", "Likes tea").path == "people/e-lodie.md"
+    box.remember("Moved to Gozo", about="people/\u00c9lodie")
+    box.remember("Has a cat", about="people/e-lodie")
+    assert people.find(box, "\u00c9lodie").path == elodie and "Has a cat" in elodie.read_text()
+    assert box.file_note("notes", "हिन्दी", "And on Friday").path == box.rel(hindi)
+    assert box.file_note("notes", "हिन्दू", "Another word").path == "notes/हिन्दू.md"  # it had the same name before
+    box.forget("facts.md", "has a cat")
+    assert "Has a cat" not in elodie.read_text() and "Gozo" in elodie.read_text()
+    box.forget("people/e-lodie.md")
+    assert "Gozo" not in (box.root / "facts.md").read_text()
+    box.unforget("people/e-lodie.md")
+    lists.change(box, "\u00c9picerie", add=["eggs"])
+    assert "eggs" in epicerie.read_text() and len(list((box.root / "lists").glob("*.md"))) == 1
+    assert len(list((box.root / "people").glob("*.md"))) == 1
+
+
 def test_search_finds_filings_by_word_date_and_folder(box, photo):
     box.file_receipt(str(photo), "Ikea", "2026-11-02", 149, category="home", note="Kallax shelf")
     box.remember("The spare key is in the blue box in the garage.", about="things/spare-key")

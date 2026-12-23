@@ -12,7 +12,7 @@ from datetime import date
 from pathlib import Path
 
 from .redact import redact
-from .store import FilingError, Store, front_matter, read_front_matter, slug
+from .store import FilingError, Store, front_matter, read_front_matter, slug, slugs_before
 
 ITEM = re.compile(r"^\s*(?P<bullet>[-*+]\s+|\d+[.)]\s+)?(?P<box>\[[ xX]\]\s*)?(?P<text>.*\S)\s*$")
 STRUCK = re.compile(r"^~~(.+?)~~\s*(.*)$")
@@ -53,6 +53,10 @@ def _paths(store: Store) -> list[Path]:
 def _find(store: Store, name: str) -> Path | None:
     want = _tight(name)
     there = {_tight(p.stem): p for p in _paths(store)}
+    for path in _paths(store):  # one whose name was cut at its accents goes by its title
+        title = _read(path)[1]
+        if path.stem in slugs_before(title):
+            there.setdefault(_tight(title), path)
     alike = {_tight(n) for group in SAME if want in {_tight(n) for n in group} for n in group}
     return there.get(want) or next((p for key, p in there.items() if key in alike), None)
 

@@ -13,7 +13,9 @@ the brief about three weeks before the birthday, with the day it was noted.
 from __future__ import annotations
 
 import calendar as months
+import functools
 import re
+import unicodedata
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -141,14 +143,15 @@ def find(store: Store, name: str, people: list[Person] | None = None) -> Person 
     """The person called `name`: by title, another name (aka) or file name, ignoring case; failing that, the one
     person whose names contain it as a whole word ("Luke" for "Luke Borg")."""
     people = load(store) if people is None else people
-    want = name.strip().casefold()
+    whole = functools.partial(unicodedata.normalize, "NFC")  # an accent can also be a character of its own
+    want = whole(name.strip()).casefold()
     if not want:
         return None
     for p in people:
-        if want in {n.casefold() for n in [p.title, *p.aka]} or slug(name) == p.path.stem:
+        if want in {whole(n).casefold() for n in [p.title, *p.aka]} or slug(name) == p.path.stem:
             return p
-    pattern = _pattern(name)
-    hits = [p for p in people if any(pattern.search(n) for n in p.names)]
+    pattern = _pattern(whole(name))
+    hits = [p for p in people if any(pattern.search(whole(n)) for n in p.names)]
     return hits[0] if len(hits) == 1 else None
 
 

@@ -492,14 +492,15 @@ def _came(store: Store, leaves: datetime | None, now: datetime) -> list[str]:
 def _sheets(store: Store, leaves: datetime | None, now: datetime) -> list[str]:
     """The hours sheet of a job whose period ended while they were away, when none was made yet."""
     from . import hours
-    from .store import slug
+    from .store import slug, slugs_before
 
     out = []
     for j in hours._load(store, strict=True):
         end = hours._day(j["end"])
         if not leaves or not leaves.date() <= end <= now.date() or not hours._done(j):
             continue
-        if not list((store.root / "docs" / "work").glob(f"hours-{slug(j['name'], 30)}-*.pdf")):
+        names = {slug(j["name"], 30), *slugs_before(j["name"], 30)}
+        if not any(list((store.root / "docs" / "work").glob(f"hours-{name}-*.pdf")) for name in names):
             out.append(f"the hours sheet of {j['name']} to sign")
     return out
 

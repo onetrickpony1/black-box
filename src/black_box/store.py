@@ -25,6 +25,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -39,6 +40,8 @@ DOC_KINDS = ("bills", "id", "insurance", "contracts", "medical", "travel", "work
 FOLDERS = ("inbox", "journal", "receipts", "docs", "senses") + NOTE_KINDS
 LEDGER_FIELDS = ("date", "merchant", "total", "currency", "vat", "category", "warranty_until", "file", "note",
                  "return_by")
+LINK = re.compile(r"\[\[(\w+)/([^\]|#]+)([^\]]*)\]\]")  # [[people/elena]], or [[people/elena|her]]
+EMOJI_STYLE = re.compile("[\ufe00-\ufe0f]")  # says how to draw the character before it: no part of a word
 NAME_BYTES = 200  # the longest name of a kept file
 SAME_WORDS = timedelta(minutes=10)  # the same message kept again this soon is the same message
 GIT_ID = ("-c", "user.name=black-box", "-c", "user.email=black-box@localhost")
@@ -60,10 +63,20 @@ class Filed:
 
 
 def slug(text: str, limit: int = 60) -> str:
-    """A file name from a title: lowercase words joined by hyphens. Letters of any language are kept (ħ, ż)."""
-    words = re.findall(r"\w+", text.casefold().replace("_", " "))
-    out = "-".join(words)[:limit].strip("-")
-    return out or "untitled"
+    """A file name from a title: lowercase words joined by hyphens. Letters of any language are kept (ħ, ż), with the
+    accents and vowel signs that are a character of their own."""
+    kept = ""
+    for char in unicodedata.normalize("NFC", unicodedata.normalize("NFC", text).casefold()):
+        mark = unicodedata.category(char) in ("Mn", "Mc") and not EMOJI_STYLE.match(char)
+        kept += char if char.isalnum() or (mark and kept[-1:].strip()) else " "
+    return "-".join(kept.split())[:limit].strip("-") or "untitled"
+
+
+def slugs_before(text: str, limit: int = 60) -> set[str]:
+    """The other file names the same title could get when such marks still cut a word in two: "e-lodie", "ह-न-द"."""
+    ways = {text, *(unicodedata.normalize(form, text) for form in ("NFC", "NFD"))}
+    cut = {"-".join(re.findall(r"\w+", t.casefold().replace("_", " ")))[:limit].strip("-") for t in ways}
+    return cut - {slug(text, limit), ""}
 
 
 def parse_date(value: str | date | None, what: str = "date") -> date:
@@ -270,6 +283,19 @@ class Store:
         given = Path(path).expanduser()
         return given if given.is_absolute() else self.root / given if (self.root / given).is_file() else given
 
+    def note(self, kind: str, title: str) -> Path:
+        """Where the note called `title` is, or would be. One that got its file name when accents of their own still cut
+        a word is found under that name, if it is the same title's: two words could get one such name."""
+        path = self.root / kind / f"{slug(title)}.md"
+        if not path.exists():
+            for name in sorted(slugs_before(title)):
+                old = path.with_name(f"{name}.md")
+                if old.is_file():
+                    fields, _ = read_front_matter(old.read_text(encoding="utf-8", errors="replace"))
+                    if slug(str(fields.get("title") or title)) == slug(title):
+                        return old
+        return path
+
     @_atomic
     def file_note(self, kind: str, title: str, body: str, links: list[str] | None = None,
                   when: str | None = None) -> Filed:
@@ -279,7 +305,7 @@ class Store:
         if not title.strip() or not body.strip():
             raise FilingError("a note needs a title and a body")
         day = parse_date(when)
-        target = self.root / kind / f"{slug(title)}.md"
+        target = self.note(kind, title)
         section = f"## {day.isoformat()}\n\n{redact(body.strip())}\n" + _links(links)
         if target.exists():
             old = target.read_text(encoding="utf-8")
@@ -474,17 +500,25 @@ class Store:
         kept = [r for r in rows if r.get("file") not in names]
         if len(kept) != len(rows):
             self._write_ledger(kept)
-        for p in gone:
-            p.unlink()
-        facts, link = self.root / "facts.md", f"{note.parent.name}/{note.stem}"
+        facts = self.root / "facts.md"
         if facts.exists():  # remember(about=...) puts a fact in both
             old = facts.read_text(encoding="utf-8")
-            left = "".join(line for line in old.splitlines(keepends=True) if not any(
-                f"{kind}/{slug(name)}" == link for kind, name in re.findall(r"\[\[(\w+)/([^\]]+)\]\]", line)))
+            left = "".join(line for line in old.splitlines(keepends=True) if not self._links_to(line, note))
             if left != old:
                 facts.write_text(left, encoding="utf-8")
+        for p in gone:
+            p.unlink()
         self.commit(f"Forgot {self.rel(note)}")
         return Filed(self.rel(note), f"Deleted {', '.join(sorted(names))}")
+
+    def _links_to(self, line: str, note: Path) -> bool:
+        return any(self._is_at(kind, name, note) for kind, name, _ in LINK.findall(line))
+
+    def _is_at(self, kind: str, name: str, note: Path) -> bool:
+        """Whether a link to KIND/NAME means this note: by its title or by its file name."""
+        name = name.strip().removesuffix(".md")
+        return self.root / kind / f"{name}.md" == note or (
+            kind == note.parent.name and note in (note.with_name(f"{slug(name)}.md"), self.note(kind, name)))
 
     def _forget_lines(self, note: Path, words: str) -> Filed:
         if note.suffix != ".md" or not note.is_file():
@@ -498,14 +532,12 @@ class Store:
             for line in gone:
                 fact = re.sub(r"\s*\(\[\[[^\]]*\]\]\)\s*$", "", line.partition(": ")[2])
                 fact = " ".join(fact.casefold().split())
-                for kind, name in re.findall(r"\[\[(\w+)/([^\]]+)\]\]", line):
-                    other = self.root / kind / f"{slug(name)}.md"
+                for kind, name, _ in LINK.findall(line):
+                    other = self.note(kind, name)
                     if kind in NOTE_KINDS and fact and other.is_file():
                         _drop_lines(other, lambda text, fact=fact: text == fact)
         elif facts.is_file():
-            link = f"{note.parent.name}/{note.stem}"
-            _drop_lines(facts, lambda line: want in line and any(
-                f"{kind}/{slug(name)}" == link for kind, name in re.findall(r"\[\[(\w+)/([^\]]+)\]\]", line)))
+            _drop_lines(facts, lambda line: want in line and self._links_to(line, note))
         self.commit(f"Forgot a line in {self.rel(note)}")
         return Filed(self.rel(note), f"Deleted {plural(len(gone), 'line')}")
 
