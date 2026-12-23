@@ -877,9 +877,28 @@ def _parse(raw: bytes) -> email.message.Message:
 
 def _header(msg: email.message.Message, name: str) -> str:
     try:
-        return str(msg.get(name) or "")
+        raw = next((str(v) for k, v in msg.raw_items() if k.casefold() == name.casefold()), "")
+        if raw.isascii():
+            return str(msg.get(name) or "")
+        return str(msg.policy.header_factory(name, "".join(_letters(raw).splitlines())))
     except Exception:  # noqa: BLE001 - a header that can't be decoded is left out
         return ""
+
+
+def _letters(value: str) -> str:
+    """A raw header with its 8-bit letters, which older programs send as they are: Python keeps those bytes apart."""
+    return value if value.isascii() else _guessed(value.encode("utf-8", "surrogateescape"))
+
+
+def _guessed(raw: bytes, named: str = "utf-8") -> str:
+    """Text in the charset it names; when that is unknown or wrong, as UTF-8, else as Windows' Western charset, which is
+    what such mail almost always is."""
+    for charset in (named, "utf-8", "cp1252"):
+        try:
+            return raw.decode(charset)
+        except (LookupError, UnicodeDecodeError):
+            continue
+    return raw.decode("utf-8", "replace")
 
 
 # In a header with addresses, what a comma or a bracket means nothing in: a quoted name, an encoded one, a comment
@@ -901,7 +920,7 @@ def addresses(headers: email.message.Message, header: str) -> tuple[list[tuple[s
     clear = True
     for value in (str(v) for k, v in headers.raw_items() if k.casefold() == header.casefold()):
         clear = clear and len(value) <= HEADER_CHARS
-        value = " ".join(CONTROL.sub(" ", value[:HEADER_CHARS]).split())
+        value = " ".join(CONTROL.sub(" ", _letters(value[:HEADER_CHARS])).split())
         plain = QUOTED.sub(lambda m: "\0" * len(m.group()), value)
         name, start = "", 0
         for end in [*(m.start() for m in re.finditer("[,;]", plain)), len(plain)]:
@@ -1176,18 +1195,10 @@ def _readable(raw: bytes) -> str:
 
 
 def _decoded(part: email.message.Message) -> str:
-    """A text part in the charset it names; when that is unknown, or wrong (8-bit text sent as us-ascii, or with no
-    charset at all), as UTF-8, else as Windows' Western charset, which is what such mail almost always is."""
+    """A text part in the charset it names, or the one it really has (8-bit text sent as us-ascii, or with no charset at
+    all)."""
     payload = part.get_payload(decode=True)
-    if not isinstance(payload, bytes):
-        return ""
-    named = part.get_content_charset() or "us-ascii"
-    for charset in (named, "utf-8", "cp1252"):
-        try:
-            return payload.decode(charset)
-        except (LookupError, UnicodeDecodeError):
-            continue
-    return payload.decode("utf-8", "replace")
+    return _guessed(payload, part.get_content_charset() or "us-ascii") if isinstance(payload, bytes) else ""
 
 
 # sorting: one Claude run per batch, no tools

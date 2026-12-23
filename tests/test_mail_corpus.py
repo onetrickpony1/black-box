@@ -166,6 +166,14 @@ def test_who_sent_it_is_the_address_in_the_brackets(two, sender, name, address, 
     assert (e.address, not e.forged) == (address, sure)
 
 
+@pytest.mark.parametrize("charset", ["latin-1", "cp1252", "utf-8"])
+def test_letters_sent_as_they_are_stay_whole_in_a_subject_and_a_name(two, charset):
+    text = message("Zoë Müller <zoe@example.com>", "Herinnering: één rekening\r\n voor =?utf-8?q?caf=C3=A9?=").decode()
+    two.boxes[OWNER].add(text.encode(charset))
+    [r] = two.poll(now=NOW)
+    assert (r["subject"], r["from_name"], r["from"]) == ("Herinnering: één rekening voor café", "Zoë Müller", "zoe@example.com")
+
+
 def test_a_very_long_sender_is_read_quickly_and_not_trusted():
     for text in ("(" * 200_000, '"\\' * 100_000, "a@" * 100_000, "x" * 200_000 + " <service@paypal.com>"):
         assert mail._forged(mail._parse(f"From: {text}\r\n\r\n".encode()))
