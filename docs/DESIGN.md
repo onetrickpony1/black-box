@@ -329,11 +329,18 @@ login before saving it.
   the text as for sorting. The chat writes the reply and gives it to `send_email`.
 - **Sending** (`outbox.py`, over `smtp.gmail.com` with the account's app password) is apart from reading. Enforced in code: the
   question with the whole email is posted by the code, and the yes sends what was kept with that question; the yes is a tap or
-  comes after a message of the owner's that is newer than the question; an answer's address comes from the email's own headers, and an
+  a message of the owner's that `consent.py` takes for one (below); an answer's address comes from the email's own headers, and an
   odd one is said (Reply-To elsewhere, never written to, the others on it who won't get it); addresses are plain ASCII; secrets are
   refused; the text is escaped so the chat shows it as it is sent, and is at most 3000 characters. The Message-ID is made with the
   question. When the connection breaks after the email was handed over, Sent Mail is searched for it before anything is sent again.
   As with any mail program, Gmail may put the computer's internet address in the headers; its name isn't given.
+- **Whose yes, and to what** (`consent.py`, before an email goes out). A tap is a yes to the one it is under. A typed yes
+  comes from `said.json`, must be newer than the moment the question was really up (`shown` in `suggestions.json`), and has
+  to agree in plain words: "send it" or "looks good" do, "and add milk" doesn't, and a "no" or "wait" after it stops it.
+  What counts is what was waiting when it was written, so one "yes" never sends two: with several it has to name one by its
+  person, address or subject, be a reply to its question, or say both or all. Another offer posted after the question counts
+  as waiting too. Otherwise nothing is sent and the chat is told what to ask. Not covered: a message that waited in the
+  chat's queue is noted when Claude gets to it, so a "yes" written just before a question can look newer than it.
 - **Reading an email in full.** `read_email` finds the message the same way (for mail filed before Message-IDs
   were kept, by matching the record id against the inbox on its day), fetches up to 2 MB of it with `BODY.PEEK`,
   and hands the chat its text (up to 20,000 characters) and its attachments' names. Links become site names and
@@ -989,6 +996,7 @@ src/black_box/
   posted.py       what black-box posted, and the hook that gives it to the chat with the rest
   context.py      what else goes with the owner's message: notes, rules, who and where they are
   said.py         whether the owner's words fit a reminder
+  consent.py      whether the owner's words are a yes to sending this very email or message
   suggestions.py  things black-box offers to do, done when the owner says yes
   taps.py         reactions under offers and reminders, and what a tap does
   hints.py        offers that go quiet, or are just done, after the same answer three times

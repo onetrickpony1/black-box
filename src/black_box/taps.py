@@ -389,18 +389,18 @@ def _later(schedule, item: dict, now: datetime) -> str:
 
 
 def _answer(store: Store, things: _Things, row: dict, key: str) -> tuple[str, dict | None]:
-    from . import loose_ends, offers, outbox, suggestions  # noqa: F401 - what a yes does is registered there
+    from . import consent, loose_ends, offers, outbox, suggestions  # noqa: F401 - what a yes does is registered there
     from .errand_runner import next_step  # noqa: F401
     from .schedule import Schedule
 
     sid, now, schedule = row["ids"][0], things.now, Schedule(store)
     if not suggestions.is_open(things.suggestions.get(sid) or {}, now):
         return "", None
-    mine = outbox.tapped.set(True)
+    mine = consent.tapped.set(True)
     try:
         result = suggestions.answer(store, sid, key == YES, now)
     finally:
-        outbox.tapped.reset(mine)
+        consent.tapped.reset(mine)
     item = next(i for i in suggestions._load(store) if i["id"] == sid)
     did = {"id": sid, "state": item["state"], "at": item["answered"]}
     also = str(result.get("also_say") or "")

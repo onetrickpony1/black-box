@@ -417,6 +417,9 @@
   timer.
 
 ### Fixes
+- **One "yes" never sends two emails.** It counted for every email that was waiting, and so did a message you wrote before
+  the email was posted. With several waiting, tap the one you mean, say who it is to, or say "send both". A "yes" to an email
+  that was already waiting when you update has it posted once more first.
 - **It starts on Python 3.11 again.** Two lines only worked from 3.12.
 - **On Windows it says that it doesn't run there yet.** It started before, but `forget` left things behind.
 - Turning a job off worked but reported an error, so the chat said it hadn't. Turning the check-in off now takes its

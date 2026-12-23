@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 import pytest
 from test_mail import OTHER, OWNER, FakeIMAP, Mailbox, message
 
-from black_box import forget, loose_ends, mail, outbox, said, suggestions, taps
+from black_box import consent, forget, loose_ends, mail, outbox, said, suggestions, taps
 from black_box.config import config_dir
 from black_box.store import FilingError, Store
 
@@ -140,6 +140,64 @@ def test_only_the_owners_own_yes_sends_it(world):
     assert len(world.sent) == 1
 
 
+def test_one_yes_never_sends_two_emails(world):
+    one = world.ask(to="a@example.org", subject="Boiler", account="main")
+    two = world.ask(to="b@example.org", subject="Bikes", account="main", now=NOW + timedelta(minutes=1))
+    for sid in (one, two):
+        with pytest.raises(FilingError, match="isn't a clear yes to this one") as told:
+            world.yes(sid)
+        assert "a@example.org" in str(told.value) and "b@example.org" in str(told.value) and "tap 👍" in str(told.value)
+    assert world.sent == []
+    assert world.yes(one, "yes, the boiler one", NOW + timedelta(minutes=3))["done"] == "Sent to a@example.org."
+    with pytest.raises(FilingError):  # nor does that same message, now that only the other is left
+        suggestions.answer(world.store, two, True, NOW + timedelta(minutes=4))
+    world.yes(two, "yes", NOW + timedelta(minutes=5))
+    assert [m["To"] for m in world.sent] == ["a@example.org", "b@example.org"]
+
+
+def test_send_both_sends_both(world):
+    one = world.ask(to="a@example.org", subject="Boiler", account="main")
+    two = world.ask(to="b@example.org", subject="Bikes", account="main", now=NOW + timedelta(minutes=1))
+    world.yes(one, "send both")
+    suggestions.answer(world.store, two, True, NOW + timedelta(minutes=3))
+    assert len(world.sent) == 2
+
+
+def test_a_message_from_before_the_email_was_up_is_no_yes(world, monkeypatch):
+    """Looking at Gmail and posting take a while, and they may be writing then."""
+    mid, look = world.came(), outbox._from_sent
+
+    def slow(*args):
+        said.heard("yes")
+        return look(*args)
+
+    def post(text):
+        said.heard("send it")
+        return world.post(text)
+
+    monkeypatch.setattr(outbox, "_from_sent", slow)
+    said.heard("reply to Jane that Tuesday works")
+    outbox.ask(world.store, "Hi", post, mid)
+    sid = suggestions.pending(world.store)[0]["id"]
+    with pytest.raises(FilingError, match="only their own yes"):
+        suggestions.answer(world.store, sid, True)
+    assert world.sent == []
+    said.heard("yes")
+    suggestions.answer(world.store, sid, True)
+    assert len(world.sent) == 1
+
+
+def test_an_email_that_was_waiting_before_this_was_kept_is_asked_again(world):
+    sid = world.ask(mail_id=world.came())
+    items = suggestions._load(world.store)
+    del items[0]["shown"]
+    items[0]["data"]["asked"] = NOW.isoformat()
+    suggestions._save(world.store, items, "As it was")
+    with pytest.raises(FilingError, match="Call send_email again"):
+        world.yes(sid)
+    assert world.sent == [] and world.state(sid) == "open"
+
+
 def test_a_no_sends_nothing_and_cannot_be_turned_round(world):
     sid = world.ask(mail_id=world.came())
     suggestions.answer(world.store, sid, False, NOW)
@@ -267,16 +325,17 @@ def test_a_connection_that_breaks_after_it_went_never_sends_it_twice(world, monk
     world.fails = smtplib.SMTPServerDisconnected("gone")
     assert world.yes(sid)["done"].startswith("Sent") and len(world.sent) == 1  # it is in Sent Mail
 
-    sid = world.ask("Second", world.came(subject="Two"))
+    later = NOW + timedelta(minutes=5)
+    sid = world.ask("Second", world.came(subject="Two"), now=later)
     look = outbox._in_sent
     monkeypatch.setattr(outbox, "_in_sent", lambda *a: (_ for _ in ()).throw(mail.MailError("down")))
     with pytest.raises(outbox.NotSent, match="can't tell"):
-        world.yes(sid)
+        world.yes(sid, now=later + timedelta(minutes=1))
     with pytest.raises(outbox.NotSent, match="can't tell"):  # still can't look: not sent again
-        world.yes(sid)
+        world.yes(sid, now=later + timedelta(minutes=1))
     assert len(world.sent) == 2
     monkeypatch.setattr(outbox, "_in_sent", look)
-    assert world.yes(sid)["done"].startswith("Sent") and len(world.sent) == 2
+    assert world.yes(sid, now=later + timedelta(minutes=1))["done"].startswith("Sent") and len(world.sent) == 2
 
 
 def test_a_tap_sends_it_and_a_failure_is_said(world, monkeypatch):
@@ -291,7 +350,7 @@ def test_a_tap_sends_it_and_a_failure_is_said(world, monkeypatch):
     world.fails = None
     assert taps.tapped(world.store, "added", taps.YES, "$1", NOW, wait=0) == "Sent to Jane Borg."
     assert len(world.sent) == 1
-    assert world.state(sid) == "accepted" and not outbox.tapped.get()
+    assert world.state(sid) == "accepted" and not consent.tapped.get()
     assert "doesn't undo it" in taps.tapped(world.store, "removed", taps.YES, "$1", NOW, wait=0)
     assert len(world.sent) == 1
 

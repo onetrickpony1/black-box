@@ -16,6 +16,7 @@ import json
 import logging
 import os
 import re
+import time as clock
 import uuid
 from collections.abc import Callable
 from datetime import date, datetime, time, timedelta
@@ -146,8 +147,9 @@ def withdraw(store: Store, sid: str) -> None:
 
 def push_new(store: Store, send: Callable[[str], bool], now: datetime | None = None, only: str = "") -> list[str]:
     """Sends each open suggestion not sent yet, oldest first, or just the one with the id `only`. One that couldn't
-    be sent goes next time."""
-    now = now or datetime.now()
+    be sent goes next time. For the one with that id, `shown` keeps the moment it was really up, for consent.py: leave out
+    now, as sending it takes a while."""
+    given, now = now, now or datetime.now()
     todo = sorted((i for i in _load(store) if is_open(i, now) and not i.get("pushed") and only in ("", i["id"])),
                   key=lambda i: i["created"])
     sent = []
@@ -156,12 +158,15 @@ def push_new(store: Store, send: Callable[[str], bool], now: datetime | None = N
             went = send(item["text"])
         if not went:
             break
+        up = given or datetime.now()
         sent.append(item["id"])
         with store.locked():
             items = _load(store, strict=True)
             for i in items:
                 if i["id"] == item["id"]:
                     i["pushed"] = _iso(now)
+                    if only:
+                        i["shown"] = up.isoformat()
             _save(store, items, f"Suggested: {item['text'][:60]}")
     return sent
 
@@ -193,7 +198,7 @@ def answer(store: Store, sid: str, yes: bool, now: datetime | None = None, have_
     takes the no back."""
     from . import hints
 
-    now = now or datetime.now()
+    now, began = now or datetime.now(), clock.monotonic()
     with store.locked():
         items = _load(store, strict=True)
         live = [i for i in items if is_open(i, now)]
@@ -233,6 +238,8 @@ def answer(store: Store, sid: str, yes: bool, now: datetime | None = None, have_
             result = {"done": "Left it."}
         item["state"] = "accepted" if yes else "declined"
         item["answered"] = _iso(now)
+        # to the second, and after the sending: what they write meanwhile may still be about this one (consent.py)
+        item["closed"] = (now + timedelta(seconds=clock.monotonic() - began)).isoformat()
         _save(store, items, f"Suggestion {'accepted' if yes else 'declined'}: {item['text'][:60]}")
     return {"id": item["id"], "suggestion": item["text"], **result, **hints.answered(store, item, yes, now)}
 
@@ -247,6 +254,7 @@ def settle(store: Store, sid: str, state: str, now: datetime | None = None) -> N
             if i["id"] == sid and i.get("state") == "open":
                 i["state"] = state
                 i["answered"] = _iso(now)
+                i["closed"] = now.isoformat()
                 _save(store, items, f"Suggestion {state}: {i['text'][:60]}")
                 return
 
@@ -257,7 +265,7 @@ def close_about(store: Store, about: Callable[[dict], bool], now: datetime) -> l
         items = _load(store)
         gone = [i for i in items if is_open(i, now) and about(i)]
         for i in gone:
-            i.update(state="withdrawn", answered=_iso(now))
+            i.update(state="withdrawn", answered=_iso(now), closed=now.isoformat())
         if gone:
             _save(store, items, f"Suggestion no longer needed: {gone[0]['text'][:60]}")
     return gone

@@ -7,7 +7,8 @@ can't be taken back, so what matters is enforced here and not left to the chat's
   is what was kept with that question, not something said later. An email that can't be shown whole isn't asked about.
 - An answer goes to the address in the email it answers, read from Gmail again, never to one Claude gives. What is odd about
   it is said in the question: answers that go to another address than the email came from, someone never written to.
-- The yes is a tap under that message, or needs a message from the owner that came after it. An email is one person at a time.
+- The yes is a tap under that message, or something the owner wrote after it that can only mean that one (consent.py). An email
+  is one person at a time.
 - Whether it went is never guessed: when the connection breaks halfway, Sent Mail is looked at before anything is tried again.
 
 Gmail puts what is sent in Sent Mail and in the thread by itself. ``outbox.json`` in the config folder has which questions were
@@ -27,7 +28,6 @@ import ssl
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from contextvars import ContextVar
 from datetime import datetime, timedelta
 from email.message import EmailMessage
 from pathlib import Path
@@ -54,7 +54,6 @@ PLAIN_ADDRESS = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._%+'-]{0,62}[A-Za-z0-9_+-]
 MARKDOWN = re.compile(r"([\\`*\[\]|]|(?<![^\W_])_|_(?![^\W_]))")  # not the _ inside a word or an address
 LINE_START = re.compile(r"(?m)^([#>+-]|\d+(?=[.)]))")
 UNESCAPED = re.compile(r"(?m)^(?=[=~])|(?<=<)")  # Markdown has no escape for these: something invisible before or after them
-tapped: ContextVar[bool] = ContextVar("tapped", default=False)  # the yes is a tap of the owner's (taps.py)
 
 
 class NotSent(FilingError):
@@ -253,7 +252,7 @@ def ask(store: Store, text: str, send: Callable[[str], bool], mail_id: str = "",
     """Posts the email with the question. Nothing is sent here. Returns what to tell the chat."""
     from . import suggestions, texts
 
-    now = now or datetime.now()
+    given, now = now, now or datetime.now()
     if not now - texts.ASKED_WITHIN <= _time(_state()["wanted"]) <= now:
         texts._asked(now)
     text = _body(text)
@@ -273,13 +272,13 @@ def ask(store: Store, text: str, send: Callable[[str], bool], mail_id: str = "",
                 notes = [f"⚠️ You've never written to this address from {box.address}."]
     except mail.MailError as exc:
         raise FilingError(f"nothing was sent, as Gmail couldn't be looked at: {exc}. Say so in a line") from None
-    data |= {"from": box.address, "from_name": name, "text": text, "asked": now.isoformat(),
+    data |= {"from": box.address, "from_name": name, "text": text,
              # made now and kept, so a second try is the same email. Without this computer's name in it
              "message_id": f"<{uuid.uuid4().hex}@{box.address.split('@')[1]}>"}
     suggestions.close_about(store, lambda i: i.get("action") == ACTION and (i.get("data") or {}).get("to") == data["to"], now)
     item = suggestions.add(store, ACTION, _question(data, notes), data, f"email|{uuid.uuid4().hex}", now=now,
                            expires=now + ASK_FOR, source="chat", whole=True)
-    if item is None or not suggestions.push_new(store, send, now, only=item["id"]):
+    if item is None or not suggestions.push_new(store, send, given, only=item["id"]):
         if item:
             suggestions.withdraw(store, item["id"])
         raise FilingError("the question couldn't be posted here, so nothing was sent")
@@ -405,12 +404,10 @@ def deliver(sid: str, data: dict, now: datetime, server=None, connect=None) -> N
 
 
 def _yes(store: Store, item: dict, now: datetime, have_calendar: bool) -> dict:
-    from . import said
+    from . import consent
 
+    consent.check(store, item)
     data = item["data"]
-    if not tapped.get() and not any(_time(m["at"]) > _time(data["asked"]) for m in said._read()["heard"]):
-        raise FilingError("nothing was sent: the owner hasn't written since the email was posted here, and only their own yes "
-                          "sends it. Wait for it")
     deliver(item["id"], data, now)
     return {"done": f"Sent to {data['name'] or data['to']}."}
 
