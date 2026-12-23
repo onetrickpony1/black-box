@@ -117,6 +117,7 @@ def _backup(store: Store, cfg: Config, now: datetime) -> str:
     try:
         with tempfile.TemporaryDirectory() as tmp:
             bundle, locked = Path(tmp) / "box.bundle", Path(tmp) / "box.bundle.gpg"
+            store.commit("Kept what changed by hand")  # a bundle holds only what is committed
             store._git("bundle", "create", "-q", str(bundle), "--all")
             subprocess.run(["gpg", "--batch", "--yes", "--quiet", "--symmetric", "--cipher-algo", "AES256",
                             "--pinentry-mode", "loopback", "--passphrase-file", str(passphrase_file()),

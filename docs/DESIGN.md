@@ -164,7 +164,7 @@ how the index is updated. That keeps the filing consistent after months of use, 
 | `skip_event(title, day, undo)` | Leaves an event the owner says they don't have out of the brief, the trip checks and the journal. The calendar isn't changed. |
 | `leave_out(what, calendar, every, undo)` | Stops black-box bringing something up by itself: a date, warranty, return, parcel, subscription or any other line of the brief, or a whole calendar that is someone else's. |
 | `remind(when, text, repeat, until_done, about)` / `reminders()` / `change_reminder(id, when, text, said)` / `finish_reminder(id, said)` / `cancel_reminder(id, said)` / `reopen_reminder(id)` | Schedules a message back to you through `wrong-number notify`. One for something to do is asked again at the same time each day (never at night), for a week, then weekly, until it is finished or cancelled. |
-| `refile(path, kind, title)` / `recategorise(path, category)` / `forget(path, words, undo)` | Moves, recategorises or deletes a filing, or the lines in it with those words. `undo` brings back what `forget` last deleted from that path. |
+| `refile(path, kind, title)` / `recategorise(path, category)` / `forget(path, words, undo)` | Moves (links to it follow), recategorises or deletes a filing, or the lines in it with those words. `undo` brings back what `forget` last deleted from that path. |
 | `pass_on(wish)` | Notes a complaint or wish about black-box itself, for whoever builds it. |
 | `add_rule(rule)` / `drop_rule(words, mail)` | Adds a rule for filing or answering to `rules.md` after a correction, or takes one out of `rules.md` or `mail_rules.md`. |
 | `correct_profile(correction)` | Adds a line under Corrections in `me.md`. |
@@ -1036,7 +1036,8 @@ chat, fetching the newest first. Keys are in `signal/` in the config folder.
 
 ## 7. Backup
 
-Backups use what most computers have: `git bundle` (the data folder's whole history in one file),
+Backups use what most computers have: `git bundle` (the data folder's whole history in one file, with what you changed by
+hand committed first),
 encrypted with gpg using a random passphrase kept in the config folder. They are off until `backup_dir` is set,
 and the newest 7 are kept. The folder may be a share on another computer, so it is touched only by the backup: it runs at
 03:00, up to two hours late and otherwise not until the next night, is encrypted here first, copied at no more than

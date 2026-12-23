@@ -25,6 +25,7 @@ def test_a_backup_restores_and_only_the_newest_are_kept(tmp_path):
     store = Store(tmp_path / "box")
     store.init()
     store.remember("The spare key is in the blue box")
+    (store.root / "notes/by-hand.md").write_text("written in an editor")
     assert "off" in backup(store, Config())
     dest = tmp_path / "backups"
     dest.mkdir()
@@ -37,6 +38,7 @@ def test_a_backup_restores_and_only_the_newest_are_kept(tmp_path):
                     str(passphrase_file()), "--output", str(plain), "--decrypt", str(files[-1])], check=True)
     subprocess.run(["git", "clone", "-q", str(plain), str(tmp_path / "restored")], check=True)
     assert "blue box" in (tmp_path / "restored/facts.md").read_text()
+    assert (tmp_path / "restored/notes/by-hand.md").read_text() == "written in an editor"
     if os.name != "nt":  # Windows has no such modes
         assert passphrase_file().stat().st_mode & 0o077 == 0
 
