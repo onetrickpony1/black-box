@@ -65,7 +65,8 @@ def test_after_a_crash_you_were_there_until_the_last_time_the_watcher_said_so(tm
     assert _spans(DAY, log) == [("14:00", "16:20")] and _spans(date(2026, 12, 19), log) == []
 
 
-def test_working_on_past_midnight_is_the_whole_evening_before_you_ever_go_away(tmp_path):
+def test_working_on_past_midnight_is_the_whole_evening_before_you_ever_go_away(tmp_path, monkeypatch):
+    monkeypatch.setattr(presence_sense, "_started", lambda now: None)  # not since when this very computer has been on
     log = tmp_path / "presence.jsonl"
     for when, state in [("2026-12-18T22:00:00", "active"), ("2026-12-18T23:55:00", "here"), ("2026-12-19T00:05:00", "here")]:
         presence.record(state, datetime.fromisoformat(when), log)
