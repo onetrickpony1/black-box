@@ -296,6 +296,30 @@ def test_an_email_can_pay_one_item_or_what_the_owner_owes(store):
     assert owed.check(store, NOW + timedelta(hours=4)) == ["settled with Luke"]
 
 
+def test_an_email_about_a_payment_the_owner_told_of_is_the_same_payment(store):
+    owed.add(store, ["Nina"], 20, what="the cinema", now=NOW - timedelta(hours=2))
+    owed.add(store, ["Nina"], 20, what="dinner", now=NOW - timedelta(hours=1))
+    owed.paid(store, "Nina", 20, now=NOW)
+    pays(store, "Nina sent you €20.00", at=NOW + timedelta(minutes=1))
+    for minutes in (5, 10):
+        assert owed.check(store, NOW + timedelta(minutes=minutes)) == []
+        assert owed.standing(store, "Nina", NOW) == (
+            "Nina owes you EUR 20.00: cinema 20.00 (5 Jan), dinner 20.00 (5 Jan), less 20.00 Nina paid on 5 Jan. An email "
+            "from PayPal about EUR 20.00 was taken for the payment you told me of on 5 Jan.")
+    pays(store, "Nina sent you €20.00", at=NOW + timedelta(hours=3))  # and this is the other half
+    assert owed.check(store, NOW + timedelta(hours=4)) == ["settled with Nina"]
+    assert owed.standing(store, "Nina", NOW).startswith("Nothing is open between you and Nina. Nina paid EUR 20.00")
+
+
+@pytest.mark.parametrize("said", [{"amount": 15}, {"day": "2026-12-28"}, {"now": NOW - timedelta(days=2)}])
+def test_an_email_about_another_payment_still_settles(store, said):
+    owed.add(store, ["Nina"], said.get("amount", 20), what="the cinema", now=NOW - timedelta(days=3))
+    owed.paid(store, "Nina", **{"now": NOW, **said})
+    owed.add(store, ["Nina"], 20, what="dinner", now=NOW)
+    pays(store, "Nina sent you €20.00")
+    assert owed.check(store, NOW + timedelta(hours=4)) == ["settled with Nina"]
+
+
 def test_nothing_is_ever_sent(store, monkeypatch):
     nina(store)
     sent = []

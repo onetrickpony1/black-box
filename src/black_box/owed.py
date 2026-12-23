@@ -27,6 +27,7 @@ UNDO = 40  # changes that can be taken back
 MAIL_DAYS = 8  # how far back payment emails are looked at
 SAY_AGAIN = timedelta(days=7)  # someone seen every day isn't a reason to say it every day
 PAID_NEWS = timedelta(days=30)  # how long a payment read from an email is still told when they are seen
+TOLD_FIRST = timedelta(days=1)  # an email about a payment comes this soon after the owner said it was made
 REFILED = timedelta(hours=2)  # a receipt filed again this shortly before the old one went takes its place
 NAMES = 2  # things named in the brief
 
@@ -225,12 +226,22 @@ def standing(store: Store, who: str = "", now: datetime | None = None) -> str:
     today, state, people = _today(store, now or datetime.now()), _state(store), _people(store)
     groups = _groups(state["entries"], people)
     if not who.strip():
-        lines = [_standing(g[-1]["who"], g, today) for g in groups.values()]
+        lines = [_standing(g[-1]["who"], g, today) + _one_payment(state["entries"], g[-1]["who"], people, today)
+                 for g in groups.values()]
         return "\n".join(lines) or "Nobody owes you anything, and you owe nobody, as far as you told me."
     name, mine = _pick(state["entries"], who, people)
     if mine:
-        return _standing(name, mine, today)
+        return _standing(name, mine, today) + _one_payment(state["entries"], name, people, today)
     return f"Nothing is open between you and {name}." + _last_paid(state["entries"], name, people, today)
+
+
+def _one_payment(entries: list[dict], name: str, people: list, today: date) -> str:
+    """While something is open: which email was taken for a payment the owner had told of, as it may have been another."""
+    key = _slug(name, people)
+    return "".join(
+        f" An email from {e['confirmed_by']} about {money(e['cents'], e['currency'])} was taken for the payment you told me of "
+        f"on {_on(e['at'], today)}." for e in entries if e.get("confirmed") and _slug(e["who"], people) == key
+        and today - date.fromisoformat(e["at"][:10]) <= PAID_NEWS)
 
 
 def _last_paid(entries: list[dict], name: str, people: list, today: date) -> str:
@@ -694,7 +705,7 @@ def check(store: Store, now: datetime) -> list[str]:
 
     if not _open(_read(store)["entries"]):
         return []
-    done = []
+    done, same = [], False
     with store.locked():
         state, known = _state(store), _people(store)
         for r in mail.recent(store.root, now, MAIL_DAYS):
@@ -704,6 +715,11 @@ def check(store: Store, now: datetime) -> list[str]:
             if (found := _pays(r, _groups(state["entries"], known), known)) is None:
                 continue
             name, n, currency, settled = found
+            if said := _told_of(r, state["entries"], name, n, currency, known):
+                said.update(confirmed=r["id"], confirmed_by=mail.sender(r))
+                state["used"].append(r["id"])
+                same = True
+                continue
             _before(state, [name], known, now)
             day = date.fromisoformat(str(r["time"])[:10])
             # money sent to settle a share is no spending of its own when that share's receipt is filed
@@ -714,9 +730,18 @@ def check(store: Store, now: datetime) -> list[str]:
             state["used"].append(r["id"])
             _close(store, state, known, _today(store, now))
             done.append(f"settled with {name}")
-        if done:
-            _keep(store, state, "A payment came by email")
+        if done or same:
+            _keep(store, state, "A payment came by email" if done else "An email about a payment you told of")
     return done
+
+
+def _told_of(r: dict, entries: list[dict], name: str, n: int, currency: str, people: list) -> dict | None:
+    """The payment the owner told of shortly before this email about it. One payment takes one email."""
+    key, at = _slug(name, people), datetime.fromisoformat(str(r["time"])[:19])
+    return next((e for e in entries if e.get("paid") and not e.get("mail") and not e.get("confirmed")
+                 and e["cents"] == -n and e["currency"] == currency and _slug(e["who"], people) == key
+                 and timedelta(0) <= at - datetime.fromisoformat(e["at"]) <= TOLD_FIRST
+                 and at.date() - date.fromisoformat(e["day"]) <= TOLD_FIRST), None)
 
 
 def _filed_mail(store: Store) -> list[dict]:

@@ -853,7 +853,8 @@ home, 90 days at most. `evening.py` words the check-in and tomorrow's line from 
 
 `owed.py` keeps debts and payments in `owed.json` as lines in whole cents, per person and currency, never converted. `owed.own` gives
 the owner's part of a receipt to spending and the digest. A payment email settles a debt only when it comes from a known payment
-company, matches one name, and is exactly the balance or one item.
+company, matches one name, and is exactly the balance or one item. One that comes within a day of the owner telling of a payment
+of that amount is taken for that payment: it settles nothing more, and `who_owes` says so while something is open.
 
 ## People
 
