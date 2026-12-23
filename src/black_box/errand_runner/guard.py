@@ -48,6 +48,17 @@ FINAL_WORDS = re.compile(
 # "Accept" on a cookie banner is noise, not an offer
 COOKIE_WORDS = re.compile(r"\b(accept|allow|reject|deny) (all|cookies|selected|necessary|essential|only)\b|\bcookie",
                           re.IGNORECASE)
+# and only these words of it: "Accept all" at the end or before "and ...", with "cookies" or what else a banner lists.
+# "Accept all terms", "Buy cookies" and what comes after "and" are judged like any other label
+_KINDS = (r"all|any|selected|necessary|essential|only|optional|additional|recommended|required|strictly|non-?essential|analytics|"
+          r"marketing|functional|statistics|performance|preference|advertising|tracking|third-?party|the|these|those|our|your|use|of")
+COOKIE_PHRASE = re.compile(
+    rf"\b(accept|allow|reject|deny)( ({_KINDS}))*( cookies?\b( only\b)?| (all|selected|necessary|essential|only)"
+    r"( (purposes|partners|vendors|trackers|tracking|technologies|categories|choices|services))?"
+    r"(?= ?($|[^\w\s]|(and|or|to|then)\b)))|"
+    r"\b(confirm|save) (my |your |the )?cookies? (settings|preferences|choices|consent)\b", re.IGNORECASE)
+COOKIE_REST = re.compile(r"\b(i|yes|ok|okay|and|continue|proceed|close|to|the|this|site|website|manage|change|settings|"
+                         r"preferences|policy|cookies?|confirm|save|my|your|choices|consent)\b|[\W_]", re.IGNORECASE)
 CLOSE = re.compile(r"close|dismiss|[×✕✖x]", re.IGNORECASE)  # a pop-up's own button, saying only that
 # the last part of a form's address that marks the step that commits
 FINAL_PATHS = {"confirm", "pay", "purchase", "buy", "complete", "finish", "finalise", "finalize", "submit",
@@ -263,8 +274,8 @@ def _sends(probe: dict) -> str:
 def final_words(text: str) -> str:
     """The words that make a label a final step, or ""."""
     text = " ".join(str(text or "").split())
-    if not text or COOKIE_WORDS.search(text):
-        return ""
+    if COOKIE_WORDS.search(text) and not _amounts(text):  # a cookie banner has no price
+        text = COOKIE_PHRASE.sub(";", text)
     m = FINAL_WORDS.search(text)
     return m.group(0) if m else ""
 
@@ -367,7 +378,7 @@ def is_final(probe: dict | None) -> str:
     words = next(filter(None, map(final_words, parts)), "")
     if words:
         return f"its label says {words!r}"
-    harmless = all(COOKIE_WORDS.search(p) or CLOSE.fullmatch(p) for p in parts)
+    harmless = all(COOKIE_WORDS.search(p) and not COOKIE_REST.sub("", COOKIE_PHRASE.sub("", p)) or CLOSE.fullmatch(p) for p in parts)
     if probe.get("plain") and (probe.get("submit") and not harmless or not label):
         return "it is a button, and after a human check each one needs the owner's yes"
     if probe.get("implied"):

@@ -50,13 +50,21 @@ def checkbox(label, checked=False):
 @pytest.mark.parametrize("label", ["Confirm booking", "Confirm", "Pay EUR 12.50", "Book and pay", "Complete booking",
                                    "Keep my discount", "Pause my membership", "Switch to yearly", "Subscribe",
                                    "Join now", "Cancel membership", "Place order", "Guarantee my table / pay",
-                                   "Accept offer", "Yes, I'm sure"])
+                                   "Accept offer", "Yes, I'm sure", "Accept all terms and pay €40",
+                                   "Accept all and place order", "Allow all and subscribe", "Buy cookies",
+                                   "Accept all cookies & subscribe", "Reject cookies and pay", "Accept all terms",
+                                   "Pay to reject all", "Accept cookies / Buy now", "Order cookies: confirm", "Accept all, €4.99 a month"])
 def test_final_labels(label):
     assert guard.final_words(label)
 
 
 @pytest.mark.parametrize("label", ["Book a table", "Continue", "Continue to payment", "Next: day and time",
                                    "Accept all", "Reject all", "Show times", "Search flights",
+                                   "Accept all cookies", "Accept cookies", "Allow all cookies", "Accept all & close",
+                                   "Accept all and continue", "I accept all cookies", "Accept the use of cookies",
+                                   "Accept additional cookies", "Accept only necessary cookies", "Accept selected",
+                                   "Accept necessary only", "ACCEPT ALL", "Accept all ✓", "Reject non-essential cookies",
+                                   "Confirm my cookie choices", "Cookie settings", "Accept all partners",
                                    "No thanks, I prefer paying full price", "Add all to basket", "Sign in",
                                    "Review return", "Yes, that's it", "Cancel", "Find my order"])
 def test_navigation_labels_are_not_final(label):
@@ -1785,6 +1793,10 @@ def test_in_an_ordinary_browser_every_button_that_may_send_needs_a_yes():
     assert guard.judge_click(read(label="Close", text="Pay now"), False, False, False).final
     assert guard.judge_click(read(label="Close account"), False, False, False).final
     assert guard.judge_click(read(label="Options", submit=False), False, False, False)
+    for label in ("Accept all cookies", "Accept all and continue", "Cookie settings", "Allow selected"):
+        assert guard.judge_click(read(label=label), False, False, False), label
+    for label in ("Order cookies", "Accept all and place an order", "Cookies: next", "Accept all terms", "Allow all, €5"):
+        assert guard.judge_click(read(label=label), False, False, False).final, label
     box = {"kind": "element", "plain": True, "tag": "input", "type": "text", "label": "Name",
            "form": {"action": "", "method": "post", "ticked": [], "default": read(text="the form's button")}}
     assert guard.judge_key("Return", box, False, False).final

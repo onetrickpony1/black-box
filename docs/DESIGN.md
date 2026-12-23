@@ -604,8 +604,9 @@ changes nothing in what is found.
   an address ending in `/confirm`, `/pay`, `/submit`, `/join`, `/cancel` and the like (a "Continue" that commits is
   caught this way); a click into a payment frame; ticking an unticked box that signs up or adds insurance or extras;
   or OK on a dialog that asks to cancel or pay. Either is enough. Without a live approval it is refused with the
-  reason, and the model is told to ask. Plain links (an `<a href>` that opens a page) are never final; cookie
-  banners' "Accept all" isn't either.
+  reason, and the model is told to ask. Plain links (an `<a href>` that opens a page) are never final; a cookie
+  banner's "Accept all" isn't either. Only those words are excused: "Accept all and place order", "Accept all terms" and "Buy
+  cookies" are final.
 - *Enter and space* press what has the focus, so they are judged like a click on it; Enter in a text field is a
   click on its form's first button, also when that stands elsewhere on the page. A form with one box and no button is sent
   by the browser itself: Enter there is final when the form posts, goes to an address as above, or the box is for an email
