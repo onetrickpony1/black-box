@@ -111,6 +111,26 @@ def test_ical_events_that_start_or_end_at_midnight_are_on_one_day(clock):
     assert on(date(2026, 12, 16), *events) == [("Stargazing", "2026-12-15T23:30")]  # until 00:30
 
 
+def test_ical_events_that_were_cancelled_are_left_out():
+    def meeting(title, *more):
+        return ["DTSTART:20261215T100000", "DTEND:20261215T110000", f"SUMMARY:{title}", *more]
+
+    assert on(date(2026, 12, 15), meeting("Budget", "STATUS:CANCELLED"), meeting("Roof", "STATUS:cancelled"),
+              meeting("Garden", "STATUS:CONFIRMED"), meeting("Paint", "STATUS:TENTATIVE"), meeting("Tiles")) == [
+        (title, "2026-12-15T10:00") for title in ("Garden", "Paint", "Tiles")]
+
+
+def test_one_cancelled_day_of_a_repeating_ical_event_is_left_out():
+    weekly = ["DTSTART:20261208T180000", "DTEND:20261208T190000", "RRULE:FREQ=WEEKLY;COUNT=3", "SUMMARY:Pottery"]
+    off = ["DTSTART:20261215T180000", "DTEND:20261215T190000", "RECURRENCE-ID:20261215T180000", "SUMMARY:Pottery",
+           "STATUS:CANCELLED"]
+    both = ics(weekly, off).replace(b"UID:e1", b"UID:e0")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(calendar, "_fetch", lambda url, wait=30: both)
+        got = calendar.events(Config(calendar_ics=["x"]), date(2026, 12, 1), date(2026, 12, 31))
+    assert [e["start"][:10] for e in got] == ["2026-12-08", "2026-12-22"]
+
+
 def test_the_brief_puts_the_calendar_with_reminders(tmp_path, monkeypatch):
     setup_calendar(tmp_path, monkeypatch)
     store = Store(tmp_path / "box")

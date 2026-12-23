@@ -242,6 +242,8 @@ def _events(cfg: Config, start: date, end: date, strict: bool, wait: float = 30)
             continue
         name = str(cal.get("X-WR-CALNAME") or "")
         for ev in items:
+            if str(ev.get("STATUS") or "").strip().upper() == "CANCELLED":
+                continue  # some calendars keep what is called off, with this mark
             begin = ev.get("DTSTART").dt
             finish = ev.get("DTEND").dt if ev.get("DTEND") else begin
             all_day = not isinstance(begin, datetime)
