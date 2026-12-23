@@ -132,6 +132,27 @@ def test_enter_presses_the_forms_first_button():
     assert not guard.judge_key("ctrl+w", None, True, False)
 
 
+@pytest.mark.parametrize("box, action, method, held", [
+    (field("email", "email"), "/newsletter", "post", True), (field("email", "email"), "/", "get", True),
+    (field("code", label="Discount code"), "/basket", "post", True), (field("x"), "/shop/subscribe", "get", True),
+    (field("m", placeholder="Write a message"), "/", "get", True), (field("q"), "/search", "post", False),
+    (field("s", "search"), "/results", "get", False), (field("x", placeholder="Search tables"), "/", "post", False),
+    (field("day", "date"), "/times", "get", False), (field("town", label="Town"), "/shops", "get", False)])
+def test_return_in_a_form_without_a_button(box, action, method, held):
+    sends = {**button("", action, method), "implied": True}
+    box = {**box, "form": {**sends["form"], "default": sends}}
+    assert guard.judge_key("Return", box, False, False).final is held
+    assert guard.judge_key("Return", box, True, False) and bool(guard.judge_key("Return", box, True, True)) is not held
+    assert guard.judge_key("space", box, False, False)
+
+
+def test_return_goes_where_the_forms_button_sends_it():
+    box = field("name", default=button("Continue", "/shop/order/confirm"))  # its own address, not the form's
+    assert guard.judge_key("Return", box, False, False).final
+    box["form"]["ticked"] = ["Send me offers by SMS"]
+    assert "SMS" in guard.judge_key("Return", box, True, False).reason
+
+
 @pytest.mark.parametrize("focus", [field("password", "password"), field("pw", autocomplete="current-password"),
                                    field("code", autocomplete="one-time-code"), field("pin"), field("card_number"),
                                    field("cvc"), field("x", label="Security code"), field("captcha"),

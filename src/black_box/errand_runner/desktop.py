@@ -216,6 +216,22 @@ function check(e) {
   const box = e && e.closest && e.closest('.cf-turnstile,.g-recaptcha,.h-captcha,[data-sitekey]');
   return !!box && !['BUTTON','INPUT','FORM','BODY'].includes(box.tagName);
 }
+function submits(e) { return e.type === 'submit' || (e.tagName === 'INPUT' && e.type === 'image'); }
+// where a form goes when `by` sends it. From the attributes: f.action is a box named "action" where a form has one
+function sent(f, by) {
+  const own = n => by && submits(by) && by.getAttribute('form' + n), action = own('action') || f.getAttribute('action');
+  return {action: action ? new URL(action, f.baseURI).href : f.ownerDocument.URL,
+          method: (own('method') || f.getAttribute('method') || 'get').toLowerCase()};
+}
+// what Return in the box e presses: the form's first button, wherever on the page that stands. Without one the browser sends
+// a form with a single text box by itself
+function pressed(e, all) {
+  const first = all.find(submits);
+  if (first) return {...info(first, false), form: sent(e.form, first)};
+  const lines = all.filter(c => ['text','search','url','tel','email','password'].includes(c.type));
+  if (lines.length !== 1 || lines[0] !== e) return null;
+  return {kind: 'element', tag: 'button', type: 'submit', submit: true, implied: true, form: sent(e.form, null)};
+}
 function info(e, withForm) {
   if (!e || e.nodeType !== 1) return {kind: 'none'};
   if (check(e)) return {kind: 'iframe', src: 'captcha', url: location.href};
@@ -226,7 +242,7 @@ function info(e, withForm) {
   const out = {
     kind: 'element', tag: t, type: type, role: e.getAttribute('role') || '',
     text: t === 'select' ? txt(e.options[e.selectedIndex] ? e.options[e.selectedIndex].text : '') : shown(e),
-    value: (t === 'button' || (t === 'input' && ['submit','button','image','reset'].includes(type))) ? txt(e.value, 80) : '',
+    value: (t === 'button' || (t === 'input' && ['submit','button','image','reset'].includes(type))) ? txt((type === 'image' && e.alt) || e.value, 80) : '',
     aria: txt(e.getAttribute('aria-label') || '', 120), title: txt(e.getAttribute('title') || '', 120),
     name: e.getAttribute('name') || '', id: e.id || '', placeholder: e.getAttribute('placeholder') || '',
     autocomplete: e.getAttribute('autocomplete') || '', label: labelText(e),
@@ -234,21 +250,15 @@ function info(e, withForm) {
     checked: ('checked' in e && (type === 'checkbox' || type === 'radio')) ? e.checked : (e.getAttribute('aria-checked') === 'true'),
     disabled: !!e.disabled || e.getAttribute('aria-disabled') === 'true',
     editable: !!e.isContentEditable,
-    submit: (t === 'button' && type === 'submit') || (t === 'input' && (type === 'submit' || type === 'image')),
+    submit: (t === 'button' || t === 'input') && submits(e),
     url: e.ownerDocument.location.href,
   };
   if (e.form && withForm) {
-    const f = e.form;
-    // from the attribute: f.action is a box named "action" where a form has one
-    const action = (out.submit && e.getAttribute('formaction')) ? e.formAction :
-        new URL(f.getAttribute('action') || '', e.ownerDocument.baseURI).href;
-    const method = ((out.submit && e.getAttribute('formmethod')) || f.getAttribute('method') || 'get').toLowerCase();
-    const ticked = [];
-    for (const c of f.querySelectorAll('input[type=checkbox]')) {
-      if (c.checked) ticked.push(labelText(c) || txt(c.getAttribute('aria-label')) || c.name);
-    }
-    const d = f.querySelector('button:not([type=button]):not([type=reset]), input[type=submit], input[type=image]');
-    out.form = {action: action, method: method, ticked: ticked, default: d ? info(d, false) : null};
+    // also those outside the form, tied to it by their `form` attribute
+    const all = [...e.getRootNode().querySelectorAll('button, input')].filter(c => c.form === e.form);
+    const ticked = all.filter(c => c.type === 'checkbox' && c.checked)
+      .map(c => labelText(c) || txt(c.getAttribute('aria-label')) || c.name);
+    out.form = {...sent(e.form, e), ticked: ticked, default: pressed(e, all)};
   }
   return out;
 }

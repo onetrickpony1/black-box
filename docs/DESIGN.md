@@ -607,7 +607,9 @@ changes nothing in what is found.
   reason, and the model is told to ask. Plain links (an `<a href>` that opens a page) are never final; cookie
   banners' "Accept all" isn't either.
 - *Enter and space* press what has the focus, so they are judged like a click on it; Enter in a text field is a
-  click on its form's first button. Other keys are an allow-list (Tab, arrows, Escape, BackSpace...): no browser
+  click on its form's first button, also when that stands elsewhere on the page. A form with one box and no button is sent
+  by the browser itself: Enter there is final when the form posts, goes to an address as above, or the box is for an email
+  address, a phone number or a message, but not in a search box. Other keys are an allow-list (Tab, arrows, Escape, BackSpace...): no browser
   shortcuts.
 - *An approval* comes only from `ask_owner` with kind approve or choose and an answer that is a plain yes or names one
   of the choices, and nothing else. "Yes but 8pm", "yes?", "you sure" and "yes 👎" are passed on as what the owner said and

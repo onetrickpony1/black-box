@@ -146,6 +146,34 @@ def test_a_button_in_a_web_component_is_seen(browser, mode):
     assert browser.probe("#c", 0.8)["type"] == "password"
 
 
+# what Return sends
+
+@pytest.mark.parametrize("body", [
+    '<form id=order action=/order/submit method=post><input name=name></form><button form=order>Place order</button>',
+    '<form id=order action=/order method=post><input name=name></form><input type=image alt="Place order" form=order>',
+    '<form action=/basket method=post><input name=name><button formaction=/order/confirm>Continue</button></form>',
+    '<form action=/subscribe method=post><input name=email></form>', '<form action=/news method=post><input name=x></form>',
+    '<form action=/order/submit method=post><input name=name><input name=action></form><input type=hidden name=elements>'])
+def test_return_that_sends_a_form_needs_a_yes(browser, body):
+    browser.open(body)
+    verdict = guard.judge_key("Return", browser.focus(), False, False)
+    lone = body.count("<input name") > 1  # two boxes and no button: the browser sends nothing
+    assert verdict.final is not lone, verdict
+
+
+def test_return_in_a_search_box_doesnt(browser):
+    browser.open("<form action=/search><input name=q></form><button form=other>Place order</button><form id=other></form>")
+    assert guard.judge_key("Return", browser.focus(), False, False)
+    browser.open("<form action=/find method=post><input name=q><button>Search</button></form>")
+    assert guard.judge_key("Return", browser.focus(), False, False)
+
+
+def test_a_ticked_box_outside_the_form_counts(browser):
+    browser.open("""<form id=order method=post><input name=name><button>Place order</button></form>
+        <label><input type=checkbox form=order checked> Send me the newsletter</label>""")
+    assert guard.ticked_extras(browser.probe("button")) == ["Send me the newsletter"]
+
+
 def test_ordinary_things_are_seen_as_before(browser):
     browser.open("""<a id=a href="/book">Book a table</a><p><a id=j href=" javascript:pay()">Confirm booking</a><p>
         <button id=s><img alt="Search" width=20 height=20></button><p><input id=d type=date><select id=l><option>Two people</select>

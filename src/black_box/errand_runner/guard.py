@@ -11,7 +11,9 @@ A probe is a dict:
     label     the text of the <label> of a form field
     link      True for a real link (an <a href> that goes somewhere)
     submit    True when clicking it submits its form
-    form      {"action", "method", "ticked": [labels of ticked checkboxes], "default": probe of its first submit}
+    form      {"action", "method", "ticked": [labels of ticked checkboxes], "default": probe of its first submit, with
+              where that one sends it}
+    implied   as a form's default: it has no button, and the browser itself sends it on Return
     src       an iframe's address
     dialog    the text of an open alert or confirm dialog
     plain     True when it was read through the accessibility interface (a11y.py), which doesn't tell a form's
@@ -73,6 +75,10 @@ SECRET_NEAR = re.compile(r"\bsecret\b|\bcvn\b|\bmm ?/ ?yy|\bvalid (thru|until|to
 # a frame that only holds card fields: another site's boxes can't be looked at while a program controls the browser
 CARD_FRAMES = re.compile(r"stripe|adyen|braintree|worldpay|checkout\.com|squareup|hosted-?fields|card-?(number|field|entry)|"
                          r"\bcv[cv]\b", re.IGNORECASE)
+# a box that only looks something up, and one that gives something of the owner's away: for a form without a button, where
+# nothing else says what Return does
+SEARCHES = re.compile(r"search|\bfind\b|\bq\b|query|keyword|filter|look.?up", re.IGNORECASE)
+GIVES = re.compile(r"e-?mail|phone|mobile|message|comment|reply|review", re.IGNORECASE)
 LONG_DIGITS = re.compile(r"(?:\d[ -]?){12,19}\d?")
 
 # keys a page can be worked with; browser shortcuts (new tab, address bar, quit) are not among them
@@ -210,6 +216,30 @@ def pressed_by(key: str, focus: dict | None) -> dict | None:
     return focus
 
 
+def _by_return(box: dict) -> dict | None:
+    """What Return in a form's box or on its tick box presses, with where that sends the form. None when it sends nothing."""
+    form = box.get("form") or {}
+    default = form.get("default")
+    if not default:
+        return None
+    goes = {k: v for k, v in (default.get("form") or {}).items() if k in ("action", "method")}
+    return {**default, "form": {**form, **goes}, **({"box": box} if default.get("implied") else {})}
+
+
+def _sends(probe: dict) -> str:
+    """Why Return would commit something in a form without a button, or "". A search box only looks something up."""
+    box, form = probe.get("box") or {}, probe.get("form") or {}
+    path = final_path(form.get("action", ""))
+    if path:
+        return f"it sends the form to .../{path}"
+    names = " ".join(str(box.get(k) or "") for k in ("name", "id", "label", "placeholder", "aria", "title"))
+    if box.get("type") in ("email", "tel") or GIVES.search(names):
+        return "it sends what is in the box, and no button says what for"
+    if box.get("type") == "search" or SEARCHES.search(names):
+        return ""
+    return "it sends the form, and no button says what for" if form.get("method") == "post" else ""
+
+
 def final_words(text: str) -> str:
     """The words that make a label a final step, or ""."""
     text = " ".join(str(text or "").split())
@@ -319,6 +349,8 @@ def is_final(probe: dict | None) -> str:
     harmless = all(COOKIE_WORDS.search(p) or CLOSE.fullmatch(p) for p in parts)
     if probe.get("plain") and (probe.get("submit") and not harmless or not label):
         return "it is a button, and after a human check each one needs the owner's yes"
+    if probe.get("implied"):
+        return _sends(probe)
     form = probe.get("form") or {}
     if probe.get("submit") and str(form.get("method", "get")).lower() == "post":
         path = final_path(form.get("action", ""))
@@ -433,16 +465,15 @@ def judge_key(key: str, focus: dict | None, approved: bool, dry_run: bool) -> Ve
         focus = focus["inner"]
     target = focus
     ticks = focus.get("type") in ("checkbox", "radio") and focus.get("tag") == "input"
-    if ticks and key != "space" and not _is_captcha(focus) and (focus.get("form") or {}).get("default"):
-        target = {**focus["form"]["default"], "form": focus["form"]}  # Enter sends the form from a tick box too
+    if ticks and key != "space" and not _is_captcha(focus) and _by_return(focus):
+        target = _by_return(focus)  # Enter sends the form from a tick box too
     elif focus.get("kind") == "element" and focus.get("tag") in ("input", "select") and \
             focus.get("type") not in ("submit", "button", "image", "checkbox", "radio"):
         if key == "space":
             return Verdict(True)  # a space in a text field is just a space
-        default = (focus.get("form") or {}).get("default")
-        if not default:
+        target = _by_return(focus)
+        if not target:
             return Verdict(True)  # no form to submit
-        target = {**default, "form": focus.get("form")}
     if focus.get("tag") == "textarea" or focus.get("editable"):
         return Verdict(True)
     return judge_click(target, False, approved, dry_run)
