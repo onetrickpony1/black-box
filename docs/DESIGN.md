@@ -238,8 +238,10 @@ Each night every sense writes `senses/<name>/<day>.jsonl` (mail keeps its own re
 **Secrets are redacted before anything is stored.** Shell and browser history often hold tokens and passwords
 (`export API_KEY=...`, `?token=...`, `Authorization:` headers). A shared redactor runs on every event. It removes
 known key formats, `key=value` pairs with secret-looking names, and URL credentials. Markdown and simple HTML around a
-name or a value (`**Password:** x`, `| Password | x |`) make no difference, and stay. Its tests are the most
-important ones in the repo.
+name or a value (`**Password:** x`, `| Password | x |`) make no difference, and stay. In a sentence
+("my password's x"), and on the line under a label, only a word that looks like a password goes: it has a digit or a sign in it and is no
+date, amount or file. Under a table's heading "Password" a cell goes unless it is about the password ("in the safe"), under "PIN"
+only four to eight digits, and under "Token" or "API key" only what looks like a key. Its tests are the most important ones in the repo.
 
 ### Reading the whole drive
 

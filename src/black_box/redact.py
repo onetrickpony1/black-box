@@ -9,6 +9,9 @@ book an appointment" must stay whole). So a value is removed when:
 - it has a known key format (`sk-ant-...`, `ghp_...`, a JWT, a private key block), anywhere;
 - it follows a name whose last word is a secret word (`password=`, `API_KEY:`, `accessToken=`, `--token`). Short
   words that are also ordinary words (key, pass, sig) count only with a prefix (`ssh_key`) or in capitals (`KEY=`);
+- it follows "password" in a sentence ("my password's hunter2") or stands on the line under it, and looks like one: it has
+  a digit or a sign in it, and is no date, amount or file. A PIN or a door code is four to eight digits;
+- it is in a table's column of passwords, or in the cell after such a name;
 - it sits where a known command takes its password (`sshpass -p`, `mysql -pX`, `curl -u user:pass` and others);
 - it is an `Authorization` header, or a `Cookie` header with name=value pairs;
 - it is a long run of letters and digits with both cases and a digit, like a random key.
@@ -35,6 +38,10 @@ KEYS = re.compile(
       | xox[abprs]-[A-Za-z0-9\-]{10,}
       | AKIA[0-9A-Z]{16} | ASIA[0-9A-Z]{16}
       | AIza[0-9A-Za-z_\-]{30,}
+      | (?<![A-Za-z0-9_.])SG\.[A-Za-z0-9_\-]{16,}\.[A-Za-z0-9_\-]{30,}   # SendGrid
+      | (?<![A-Za-z0-9])pypi-(?:AgE[A-Za-z0-9_\-]{16,}|(?=[A-Za-z_\-]{0,99}\d)[A-Za-z0-9_\-]{60,})
+      | AGE-SECRET-KEY-(?:PQ-)?1[0-9A-Za-z]{20,}
+      | (?<![A-Za-z])whsec_[A-Za-z0-9+/]{16,}={0,2}         # Stripe's webhooks
       | ya29\.[0-9A-Za-z_\-]{20,}
       | syt_[A-Za-z0-9_]{10,}                               # Matrix access tokens
       | hf_[A-Za-z0-9]{20,}
@@ -54,7 +61,7 @@ KEYS = re.compile(
 
 # Last words of a name that make its value a secret
 STRONG = {"password", "passwd", "passphrase", "passcode", "secret", "token", "apikey", "auth", "authorization",
-          "credential", "credentials", "creds", "signature", "otp", "privatekey", "accesskey", "pin", "pincode",
+          "passwords", "passwort", "kennwort", "wachtwoord", "credential", "credentials", "creds", "signature", "otp", "privatekey", "accesskey", "pin", "pincode",
           "mnemonic"}
 # Also ordinary words: secret only with a prefix (ssh_key, API_KEY) or in capitals (KEY=)
 WEAK = {"key", "pass", "sig", "pw", "sid", "pwd"}
@@ -93,7 +100,13 @@ NOT_VALUES = {"wrong", "changed", "change", "the", "a", "an", "my", "your", "in"
               "still", "set", "required", "needed", "needs", "pending", "none", "null", "true", "false", "empty",
               "missing", "unknown", "tbd", "todo", "see", "ask", "check", "written", "inside", "under", "bring",
               "i", "it", "is", "was", "and", "or", "for", "to", "from", "with", "of", "by", "no", "yes", "new",
-              "old", "also", "here", "there", "below", "above", "please", "remember", "forgot", "lost"}
+              "old", "also", "here", "there", "below", "above", "please", "remember", "forgot", "lost", "now"}
+# Of those, the ones that a password of several words can start with too ("old horse battery staple"). Then it is ordinary text
+# only when it goes on like a sentence
+EITHER = {"the", "a", "an", "my", "your", "same", "weak", "strong", "fine", "still", "set", "true", "false", "empty", "inside", "under",
+          "no", "yes", "not", "new", "old", "here", "there", "below", "above", "lost", "ok"}
+SENTENCE = NOT_VALUES | {"are", "as", "be", "been", "but", "can", "has", "have", "if", "one", "should", "so", "than", "that", "this",
+                         "until", "were", "when", "where", "which", "who", "will", "today", "tomorrow", "yesterday"}
 
 # Markup that can stand around a name or a value: Markdown's * _ ` ~ and simple HTML tags
 TAG = (r"(?i:</?(?:a|b|i|u|s|em|strong|code|kbd|tt|pre|mark|small|big|span|font|p|div|li|dt|dd|td|th|tr|h[1-6])"
@@ -129,17 +142,49 @@ START = r"(?:\b|(?<=(?<!\w)_)|(?<=(?<!\w)__))"
 # a wallet's seed words: the whole line
 SEED = re.compile(rf"(?i){START}((?:seed|recovery|mnemonic|backup)\s+(?:phrase|words){MARKUP}"
                   rf"\s*(?:is\b[ \t]*:?|:){AFTER}[ \t]*)([^\n]+)")
-LABEL = r"(?:password|passcode|passphrase|pin(?:\s?code)?|door\s?code|wi-?fi\s?pass(?:word)?)"
+PASSWORDS = r"(?:password|passwort|kennwort|wachtwoord|passcode|passphrase|wi-?fi\s?(?:pass(?:word)?|pw))"
+CODES = r"(?:door|alarm|gate|garage|entry|lock(?:er)?)\s?code"  # "code" alone is an ordinary word
+LABEL = rf"(?:{PASSWORDS}|pin(?:\s?code)?|{CODES})"
+# "for my card", between a label and its "is"
+BETWEEN = r"(?:[ \t]+(?:for|of|to|on|at|in)(?:[ \t]+(?!(?:is|was|and|but|or)\b)[\w@.'’&*`~-]{1,40}){1,7}?)"
 PROSE = re.compile(rf"(?i){START}{LABEL}{MARKUP}"
                    r"(?:\s+(?:for|of|to|on)\s+(?:the\s+)?[\w.@-]+|\s+ta[l']-?\s*[\w.@-]+)?"
-                   rf"{MARKUP}(?:\s+(?:is|was|hija|huwa|kienet|kien)(?:\b|(?=_+\W)){MARKUP}\s*(:?)|[ \t]*(:))[ \t]*")
-PIN = re.compile(rf"(?i)({START}pin(?:\s?code|\s?number)?(?:\b|(?=_+\W)){MARKUP}[ \t]*(?:is[ \t]+|[=:][ \t]*)?{MARKUP}"
-                 r"[ \t]*)(\d{4,8})(?:\b|(?=_+(?!\w)))")
+                   rf"{MARKUP}(?:\s+(?:is|was|ist|hija|huwa|kienet|kien)(?:\b|(?=_+\W)){MARKUP}\s*(:?)|[ \t]*(:))[ \t]*")
+PIN = re.compile(rf"(?i)({START}(?:pin(?:\s?code|\s?number)?|otp(?:\s?code)?|passcode|{CODES}|(?:safe|access|building)\s?code)"
+                 rf"(?:\b|(?=_+\W)){MARKUP}(?:{BETWEEN}[ \t]+is[ \t]+|['’]s[ \t]+|[ \t]{{0,20}}(?:is[ \t]+|[=:][ \t]{{0,20}})?){MARKUP}"
+                 r"[ \t]{0,20})(\d{4,8})(?:\b|(?=_+(?!\w)))")
+# A password in a sentence: "password hunter2", "my password's hunter2", "the password of the wifi at home is hunter2"
+SPOKEN = re.compile(rf"(?i){START}{PASSWORDS}(?:\b|(?=_+\W)){MARKUP}(?:{BETWEEN}?{MARKUP}(?:['’]s|[ \t]+(?:is|was|ist|hija|huwa)\b|[ \t]+(to)\b"
+                    rf"|[ \t]*(:)){MARKUP}(?:[ \t]+(?:now|still|just|(?:changed|set|reset)[ \t]+to)\b)?)?(?=[ \t])")
+CHANGED = re.compile(r"(?i)\b(?:chang(?:e|ed|ing)|(?:re)?set|updated?)\b[^\n]{0,40}$")  # "I changed the password to"
+# A label alone on its line, with the password on the next
+ABOVE = re.compile(rf"(?im)^([ \t>#*_`~-]{{0,12}}(?:[\w'’.-]{{1,30}}[ \t]{{1,20}}){{0,4}}(?:{LABEL}|otp|api[ _]key){MARKUP}[ \t]{{0,20}}:?"
+                   rf"{MARKUP}[ \t]{{0,20}}\n(?:[ \t]{{0,20}}\n)?[ \t>]{{0,12}}(?:[-*•][ \t]{{1,20}})?)(\S{{1,200}})(?=[ \t]{{0,20}}$)")
+# What has a digit or a sign in it and is no password: dates and times, amounts, "24hrs", files, addresses, WPA2
+ORDINARY = re.compile(r"""(?ix) \d{1,4}(?:[-/.,:]\d{1,4}){1,3}(?:[ap]m)? | [€£$]?\d{1,3}(?:[.,]\d+)*[€%+]? | [€£$]\d[\d.,]* | \#\d+
+    | \d{1,4}(?:st|nd|rd|th|x|h|hrs?|hours?|m|mins?|minutes?|s|secs?|ms|k|km|kg|g|mb|gb|tb|am|pm|days?|weeks?|months?|years?|px|eur|usd|gbp)
+    | v\d[\w.]* | 1password\S* | [\w.+-]+@[\w-]+(?:\.[\w-]+)+ | \S*/\S* | \w+=\S* | \$\{?(?-i:[A-Z0-9_]+)\}? | %\w+ | \w+\([^()]*\)? | \w+\[[\w.]*\]
+    | [\w-]+(?:\.[\w-]+)*\.(?:txt|md|py|js|html?|json|ya?ml|csv|pdf|png|jpe?g|log|sh|conf|cfg|toml|xml|docx?|xlsx?|gpg|kdbx|zip|db|sql
+        |com|org|net|eu)
+    | (?:sha|md|aes|wpa|oauth|base|pbkdf|argon|utf|iso|rfc|cve|tls|win|windows|iphone|ios)-?\d[\w-]*""")
+ODD = re.compile(r"\d|\w[!#$%@^*+\\{}\[\]<>~]+\w")
+COUNT = re.compile(r"[€£$]?\d{1,3}(?:[.,]\d+)?(?![\w.,-]*\w)")  # "passwords: 3 weak", "pw: 250"
 ENDS_IN_LABEL = re.compile(rf"(?i)(?:^|\s){LABEL}$")
 # Markdown table rows: | Wifi password | x |
 ROW = re.compile(r"^[ \t>]*\|[^\n]*", re.MULTILINE)
 CELL = re.compile(r"\|((?:`[^`\n]*`|\\.|[^|\n\\])*)")
 RULE = re.compile(r"\n[ \t>]*\|?[ \t]*:?-[-:| \t]*(?=\n|$)")  # the |---|---| under a table's headings
+HTML_TABLE = re.compile(r"(?i)<(tr|td|th)\b[^<>]{0,200}>|</table\b")
+CELL_END = re.compile(r"(?i)</?(?:t[dhr]|table)\b")
+# What a column or a cell's neighbour holds, by its name. A pin is often one of a chip, and a token or a key often a word
+KINDS = [("password", re.compile(rf"(?i)(?:^|\s)(?:{PASSWORDS}s?|pwd?)$")), ("pin", re.compile(r"(?i)(?:^|\s)(?:pin(?:\s?code)?s?|otp)$")),
+         ("code", re.compile(rf"(?i)(?:^|\s){CODES}s?$"))]
+KEY_LIKE = re.compile(r"(?=\S*\d)(?=\S*[A-Za-z])(?![A-Z0-9]+(?:_[A-Z0-9]+)+$)\S{8,}")  # not API_KEY_2, the name of one
+# what a cell under "Password" can say about one, or where it is
+ABOUT_ONE = NOT_VALUES | {"optional", "supported", "n/a", "never", "always", "default", "shared", "unique", "good", "medium", "both",
+                          "only", "kept", "minimum", "min", "max", "long", "short", "characters", "chars", "letters", "digits", "words",
+                          "bitwarden", "keepass", "keepassxc", "lastpass", "dashlane", "firefox", "chrome", "safari", "keychain", "icloud",
+                          "google", "apple", "vault"}
 SIGNS = re.compile(r"\d|[^\w\s.,:?/()'&-]")
 # What an older redactor left of "**Password:** hunter2": it took the ** for the value and kept the password
 HALF = re.compile(r"(?<![\w.*])(\*{1,3}|_{1,3}|<(?i:b|i|em|strong)>)"
@@ -304,8 +349,9 @@ def _values(text: str, names: re.Pattern, values: re.Pattern, flags: bool = Fals
         at = m.end()
         name = m.group(1)
         quoted = flags or (m.start() > 0 and text[m.start() - 1] in "\"'")
+        short = not flags and name in ("pw", "Pw", "pwd", "Pwd") and (m.group(3) == ":" or m.group(0) == f"{name}=")
         if not (secret_name(name) or (quoted and name.lower() == "pwd")  # "pwd": or --pwd: a password field
-                or (name.strip("_").lower() == "key" and SPACED.search(text, max(0, m.start() - 11), m.start()))):
+                or short or (name.strip("_").lower() == "key" and SPACED.search(text, max(0, m.start() - 11), m.start()))):
             continue
         sep = "" if flags else m.group(3)
         if sep.endswith("=") and m.group(2)[:1] == "*" and not _open(text, m.start(), m.group(2)):
@@ -324,10 +370,17 @@ def _values(text: str, names: re.Pattern, values: re.Pattern, flags: bool = Fals
         bare = v.group(0)
         inner = _wrapped_end(text, start)
         plain = _plain(text, start, inner, bare).strip("\"'*_`~").lower()
-        if bare.lstrip("*_`~").startswith(MARK) or plain in NOT_VALUES or plain in SHELL_VALUES:
+        phrase = sep == ":" and spaced and bare[:1] not in "\"'"
+        if bare.lstrip("*_`~").startswith(MARK) or plain in SHELL_VALUES or (
+                _ordinary(text, start, inner, plain) if phrase else plain in NOT_VALUES):
             continue
+        if short and COUNT.match(text, start) or name.lower().endswith("passwords") and _about_several(text, start, phrase):
+            continue
+        if short and not quoted and not _odd(bare) and (sep == "=" or CODE.fullmatch(_trim(bare)) and name.lower() == "pwd"
+                                                       or FOLDER.match(plain)):
+            continue  # pwd: not a directory
         if name.lower() == "pwd" and not secret_name(name) and not flags and (
-                CODE.fullmatch(bare) or FOLDER.match(plain)):
+                CODE.fullmatch(bare) and (quoted or not _odd(bare)) or FOLDER.match(plain)):
             continue  # os.environ["PWD"] = os.getcwd() or "/home/x": the folder, not a password
         if name.lower() == "pwd" and SHELL_VAR.fullmatch(bare.strip("\"'")):
             continue
@@ -346,6 +399,57 @@ def _values(text: str, names: re.Pattern, values: re.Pattern, flags: bool = Fals
     return "".join(out)
 
 
+def _ordinary(text: str, start: int, inner: int, plain: str) -> bool:
+    """Whether the words after a label are about it ("change it on Monday"), and not a password of several words."""
+    if plain not in EITHER or inner > start:
+        return plain in NOT_VALUES
+    piece = text[start:start + 300]
+    said = [w.strip(".,;:!?\"'*_`~()").lower() for w in piece[:_phrase_end(piece, 0)].split()[1:]]
+    return (len(said) < 3 or not SENTENCE.isdisjoint(said)) and not any(_odd(w) for w in said)
+
+
+def _about_several(text: str, start: int, phrase: bool) -> bool:
+    """Whether "passwords:" is followed by something about them: "3 weak", "only the bank's is new"."""
+    piece = text[start:start + 300]
+    said = piece[:_phrase_end(piece, 0)].split()
+    return COUNT.match(text, start) is not None or phrase and len(said) > 1 and not any(map(_odd, said))
+
+
+def _odd(word: str) -> bool:
+    """Whether a word looks like a password: a digit or a sign in it, and no date, amount or file."""
+    word = word.strip(".,;:!?\"'“”‘’…*_`~()")
+    return (len(word) >= 4 and word[0] not in "[{<" and MARK not in word and ODD.search(word) is not None
+            and ORDINARY.fullmatch(word) is None)
+
+
+def _spoken(text: str) -> str:
+    """A password in a sentence. Only a word that looks like one goes, so "my password for work is long" stays."""
+    out, pos, at = [], 0, 0
+    while (m := SPOKEN.search(text, at)) is not None:
+        at = m.end()
+        start = _past_markup(text, m.end())
+        v = QUOTED_VALUE.match(text, start, start + 4096) or LONG_WORD.match(text, start, start + 4096)
+        if v is None or MARK in v.group(0) or m.group(1) and not CHANGED.search(text[max(0, m.start() - 60):m.start()]):
+            continue
+        end = v.end() if v.group(0)[0] in "\"'" else start + len(v.group(0).rstrip(".,;:?)\"'”’"))
+        found = _odd(v.group(0))
+        if m.group(2):  # "password for the wifi at home: correct horse 77"
+            piece = text[start:start + 300]
+            phrase = piece[:_phrase_end(piece, 0)]
+            if len(phrase.split()) <= 6 and MARK not in phrase and _first_word(phrase) not in NOT_VALUES:
+                found = found or any(_odd(w) for w in phrase.split())
+                end = max(end, start + len(phrase))
+        if found and end > start:
+            out += [text[pos:start], MARK]
+            pos = at = _cut_markup(text, start, start, end)
+    out.append(text[pos:])
+    return "".join(out)
+
+
+def _above(m: re.Match) -> str:
+    return f"{m.group(1)}{MARK}" if _odd(m.group(2)) and not m.group(2).endswith(":") else m.group(0)
+
+
 def _first_word(value: str) -> str:
     """The word to look up when a value may be ordinary text. A value in backticks is never that, so it counts whole."""
     found = [value] if value.startswith("`") else value.split(None, 1) or [""]
@@ -362,6 +466,104 @@ def _secret_label(cell: str) -> bool:
             or tuple(p.lower() for p in parts[-2:]) in PAIRS - {("session", "id"), ("key", "id")})
 
 
+def _kind(cell: str) -> str:
+    """What a cell with this name goes with: a password, a pin, a code, a key, or "" when that is no secret."""
+    label = re.sub(r"\s*\([^()]*\)$", "", A_TAG.sub("", cell[:300]).strip(" \t\r\n*_`~:"))
+    if label.endswith("?") or len(label.split()) > 6:
+        return ""
+    return next((kind for kind, names in KINDS if names.search(label)), "key" if _secret_label(label) else "")
+
+
+def _in_cell(kind: str, cell: str) -> bool:
+    """Whether a cell of that kind holds the secret itself, and not something about it."""
+    bare = A_TAG.sub("", cell[:300]).strip(" \t\r\n*_`~")
+    words = bare.split()
+    if not words or bare.startswith("[") or not any(ch.isalnum() for ch in bare):
+        return False
+    if kind == "pin":
+        return re.fullmatch(r"[#*]?\d(?:[ -]?\d){3,7}[#*]?", bare) is not None and ORDINARY.fullmatch(bare) is None
+    if kind == "code":
+        return re.search(r"\d.*\d", bare) is not None and any(map(_odd, words))
+    if kind == "key":
+        return len(words) == 1 and KEY_LIKE.fullmatch(bare) is not None and _odd(bare)
+    first = _first_word(bare)
+    if first in EITHER:
+        return not _ordinary(bare, 0, 0, first)
+    if first in ABOUT_ONE or ORDINARY.fullmatch(bare) or COUNT.match(bare):
+        return False
+    return len(words) == 1 or any(map(_odd, words)) or (ABOUT_ONE | SENTENCE).isdisjoint(w.strip(".,;:!").lower() for w in words)
+
+
+def _put(text: str, spans: list[tuple[int, int]]) -> str:
+    """The text with the mark in place of what is in these spans, the spaces around it kept."""
+    out, pos = [], 0
+    for start, end in spans:
+        inside = text[start:end]
+        start += len(inside) - len(inside.lstrip())
+        out += [text[pos:start], MARK]
+        pos = start + len(inside.strip())
+    return "".join([*out, text[pos:]])
+
+
+def _columns(text: str) -> str:
+    """Markdown tables with a column of passwords: the cells under its heading."""
+    if "|" not in text or "--" not in text:
+        return text
+    lines = text.split("\n")
+    kinds: list[str] = []
+    for n, line in enumerate(lines):
+        after = lines[n + 1] if n + 1 < len(lines) else ""
+        if "|" not in line:
+            kinds = []
+            continue
+        edge = "" if line.lstrip(" \t>").startswith("|") else "|"  # a table may have no | at its sides
+        cells = [(c.start(1) - len(edge), c.end(1) - len(edge), c.group(1)) for c in CELL.finditer(edge + line)]
+        if "-" in after and "|" in after and not after.strip(" \t\r>|:-"):
+            kinds = [_kind(cell) for _, _, cell in cells]
+            if any(kind and (_odd(c) or MARK in c) for kind, (_, _, c) in zip(kinds, cells[1:])):  # no headings: | PIN | 4821 |
+                kinds = []
+        elif any(kinds):
+            lines[n] = _put(line, [(a, b) for (a, b, cell), kind in zip(cells, kinds) if kind and _in_cell(kind, cell)])
+    return "\n".join(lines)
+
+
+def _html_tables(text: str) -> str:
+    """The same in HTML, and the cell after a name: <td>Password</td><td>hunter2</td>."""
+    spans: list[tuple[int, int]] = []
+    kinds: list[str] | None = None  # of the table's columns. None: its first row is still to come
+    row: list[tuple[int, int, bool]] = []
+
+    def end_row() -> None:
+        nonlocal kinds
+        cells = [text[a:b] for a, b, _ in row]
+        names = [_kind(c) for c in cells]
+        headings = all(th for *_, th in row)
+        # after its name, unless that is a heading in a row of them
+        found = {n + 1 for n, kind in enumerate(names[:-1]) if kind and not names[n + 1]
+                 and (_in_cell(kind, cells[n + 1]) if n == 0 and not headings else _odd(A_TAG.sub("", cells[n + 1][:300])))}
+        if kinds is None:
+            paired = found or any(kind and MARK in cell for kind, cell in zip(names, cells[1:]))
+            kinds = names if headings else [] if paired else ["", *names[1:]]
+        else:
+            found |= {n for n, kind in enumerate(kinds[:len(cells)]) if kind and _in_cell(kind, cells[n])}
+        spans.extend(row[n][:2] for n in sorted(found))
+        row.clear()
+
+    for m in HTML_TABLE.finditer(text):
+        tag = (m.group(1) or "").lower()
+        if tag in ("td", "th"):
+            close = CELL_END.search(text, m.end())
+            row.append((m.end(), close.start() if close else len(text), tag == "th"))
+            continue
+        if row:
+            end_row()
+        if not tag:
+            kinds = None
+    if row:
+        end_row()
+    return _put(text, spans)
+
+
 def _row(m: re.Match) -> str:
     """A table row, with the cell after each secret name redacted. Among headings, and after other cells, where the name
     may be a heading itself, only a value that has a digit or a sign goes."""
@@ -376,7 +578,8 @@ def _row(m: re.Match) -> str:
         value = cell.group(1)
         bare = A_TAG.sub("", value).strip(" \t*_`~")
         word = _first_word(bare if "`" not in value else value.strip())
-        if after and bare and not bare.startswith(MARK) and word not in NOT_VALUES and (sure or SIGNS.search(bare)):
+        if after and bare and not bare.startswith(MARK) and word not in NOT_VALUES and (
+                sure or (_odd(bare) if heading else SIGNS.search(bare.replace(MARK, "")))):
             begin = cell.start(1) + len(value) - len(value.lstrip(" \t"))
             out += [row[pos:begin], MARK]
             pos = begin + len(value.strip(" \t"))
@@ -479,7 +682,8 @@ def _prose(text: str) -> str:
             continue
         inner = _wrapped_end(text, start)
         plain = _plain(text, start, inner, v.group(0)).strip(".,;:!\"'*_`~").lower()
-        if v.group(0).lstrip("*_`~").startswith(MARK) or plain in NOT_VALUES or v.group(0) == "|":
+        if v.group(0).lstrip("*_`~").startswith(MARK) or v.group(0) == "|" or (
+                _ordinary(text, start, inner, plain) if m.group(1) or m.group(2) else plain in NOT_VALUES):
             continue
         end = max(v.end(), inner)
         if m.group(1) or m.group(2):
@@ -560,12 +764,13 @@ def redact(text: str) -> str:
                            else f"{m.group(1)}{MARK}", text)
     text = FISH_SET.sub(lambda m: f"{m.group(1)}{m.group(2)}{m.group(3)}{MARK}"
                         if secret_name(m.group(2)) and not m.group(4).startswith(MARK) else m.group(0), text)
-    text = ROW.sub(_row, text)
+    text = ROW.sub(_row, _html_tables(_columns(text)))
     text = _values(text, NAME_SEP, VALUE)
     text = _values(text, FLAG_SEP, FLAG_VALUE, flags=True)
     text = SEED.sub(_seed, text)
-    text = _prose(text)
+    text = _spoken(_prose(text))
     text = PIN.sub(lambda m: f"{m.group(1)}{MARK}", text)
+    text = ABOVE.sub(_above, text)
     text = BASE64.sub(MARK, text)
     text = SLASHED_KEY.sub(lambda m: m.group(0) if _wordy(m.group(0)) else MARK, text)
     text = RANDOM.sub(_random, text)
