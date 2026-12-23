@@ -92,6 +92,19 @@ def test_a_calendar_that_cant_be_read_is_never_taken_for_an_empty_one(store, cal
     assert trips.coming(store.root, NOW)  # what was known stays
 
 
+def test_an_ical_address_that_cant_be_read_is_never_taken_for_no_trips(store, cal, monkeypatch):
+    look(store)
+    config = trips._path().parent / "config.toml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text('calendar_ics = ["https://calendar.example/a.ics"]\n')
+    monkeypatch.setattr(calendar, "_fetch", lambda url, wait=30: b"")
+    monkeypatch.setattr("black_box.diarist.ask_claude", lambda prompt, model, timeout=0: "[]")
+    with pytest.raises(FilingError):
+        look(store, NOW + timedelta(days=1))
+    assert trips.coming(store.root, NOW)  # what was known stays
+    assert "(I couldn't check your calendar for clashes.)" in offered(store)[0]
+
+
 def test_a_layover_isnt_a_trip_and_a_way_out_with_no_way_back_ends(store, cal):
     cal.trips = [{**OUT, "place": "Rome", "tz": "Europe/Rome", "end": "2026-09-24T12:00"},
                  {**OUT, "start": "2026-09-24T15:00", "end": "2026-09-24T16:30"}]

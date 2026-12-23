@@ -9,21 +9,27 @@ the config. Recurring events (a weekly lecture) are expanded for the days asked 
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import logging
 import os
 import re
 import time
+import urllib.error
 import urllib.request
 from datetime import date, datetime, timedelta
 from difflib import SequenceMatcher
+from pathlib import Path
 
 from . import usage
-from .config import Config, config_dir
+from .config import Config, config_dir, write_whole
 from .store import FilingError
 
 CACHE_SECONDS = 15 * 60
 AROUND = timedelta(days=2)  # read on each side of the days asked about: two zones are up to 26 hours apart
+COPY_SECONDS = 7 * 86400  # without an answer the last copy is read for this long, as ahead.py does with its own
+AGAIN_SECONDS = 3600  # an address that failed counts as broken when it still does this much later
+BROKEN = {401: "refused", 403: "refused", 404: "gone", 410: "gone"}  # what doesn't pass by itself, and "page" below
 log = logging.getLogger(__name__)
 
 
@@ -239,6 +245,8 @@ def _events(cfg: Config, start: date, end: date, strict: bool, wait: float = 30)
             items = recurring_ical_events.of(cal).between(start - AROUND, end + AROUND + timedelta(days=1))
         except Exception as exc:  # noqa: BLE001 - one broken calendar must not hide the others
             log.warning("a calendar couldn't be read: %s", type(exc).__name__)  # never the address: it is secret
+            if strict:
+                raise Unread("the calendar couldn't be read just now") from None
             continue
         name = str(cal.get("X-WR-CALNAME") or "")
         for ev in items:
@@ -484,18 +492,82 @@ def _local(moment: datetime) -> datetime:
     return moment.astimezone().replace(tzinfo=None) if moment.tzinfo else moment
 
 
+def _copy(url: str) -> Path:
+    return config_dir() / "calendar-cache" / (hashlib.sha256(url.encode()).hexdigest()[:16] + ".ics")
+
+
+def _is_calendar(data: bytes) -> bool:
+    """Whether it is a whole calendar: not a sign-in page, and not one that broke off halfway."""
+    return data.lstrip(b"\xef\xbb\xbf \t\r\n")[:15].upper() == b"BEGIN:VCALENDAR" and b"END:VCALENDAR" in data.upper()
+
+
 def _fetch(url: str, wait: float = 30) -> bytes:
-    cache = config_dir() / "calendar-cache"
-    cache.mkdir(mode=0o700, parents=True, exist_ok=True)
-    path = cache / (hashlib.sha256(url.encode()).hexdigest()[:16] + ".ics")
-    if path.exists() and time.time() - path.stat().st_mtime < CACHE_SECONDS:
-        return path.read_bytes()
+    """The calendar at an address or, when that can't be had, the last copy for up to a week. b"" with neither."""
+    path = _copy(url)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        copy, age = path.read_bytes(), time.time() - path.stat().st_mtime
+    except OSError:
+        copy, age = b"", 0.0
+    if not _is_calendar(copy):  # a web page could be kept here once
+        copy = b""
+    if copy and 0 <= age < CACHE_SECONDS:
+        return copy
+    why = ""
     try:
         with urllib.request.urlopen(url, timeout=wait) as response:
             data = response.read(20 * 1024 * 1024)
-    except OSError:
-        return path.read_bytes() if path.exists() else b""  # offline: the last copy is better than nothing
-    path.write_bytes(data)
-    path.chmod(0o600)
-    return data
+        if _is_calendar(data):
+            path.write_bytes(data)
+            path.chmod(0o600)
+            path.with_suffix(".failed").unlink(missing_ok=True)
+            return data
+        why = "page"
+    except urllib.error.HTTPError as exc:
+        why = BROKEN.get(exc.code, "")
+    except (OSError, http.client.HTTPException, ValueError):  # offline, or broken off
+        pass
+    _failed(path, why)
+    return copy if age < COPY_SECONDS else b""
 
+
+def _failure(path: Path) -> dict:
+    """What is noted of an address that failed: why, and since when, when last and when it was tried last, in seconds."""
+    try:
+        was = json.loads(path.with_suffix(".failed").read_text(encoding="utf-8"))
+        return {"why": str(was["why"]), **{k: float(was[k]) for k in ("since", "seen", "tried")}}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def _failed(path: Path, why: str) -> None:
+    """Notes that an address failed. why is "" when that may pass by itself: this alone isn't noted."""
+    was, at = _failure(path), time.time()
+    if not why and not was:
+        return
+    row = {**was, "tried": at}
+    if why:
+        log.warning("a calendar's address doesn't work: %s", why)  # never the address: it is secret
+        row |= {"why": why, "since": was.get("since", at), "seen": at}
+    write_whole(path.with_suffix(".failed"), json.dumps(row))
+
+
+def broken(url: str, wait: float = 5) -> dict | None:
+    """For the caretaker: why an address doesn't work and won't by itself ("gone", "refused" or "page"), the calendar's
+    name, and when the copy that is used instead was made. None when it works or only can't be reached. Once it has failed
+    it is tried again each hour: one failure may be a hiccup, and that way it is soon known to work again."""
+    path = _copy(url)
+    was = _failure(path)
+    if was and not 0 <= time.time() - was["tried"] < AGAIN_SECONDS:
+        _fetch(url, wait)
+        was = _failure(path)
+    if not was or was["seen"] - was["since"] < AGAIN_SECONDS:
+        return None
+    try:
+        copy, made = path.read_bytes(), path.stat().st_mtime
+    except OSError:
+        copy, made = b"", 0.0
+    name = re.search(rb"(?mi)^X-WR-CALNAME[^:\r\n]*:([^\r\n]+)", copy) if _is_calendar(copy) else None
+    usable = _is_calendar(copy) and time.time() - made < COPY_SECONDS
+    return {"why": was["why"], "copy": datetime.fromtimestamp(made) if usable else None,
+            "name": re.sub(r"\\(.)", r"\1", name[1].decode("utf-8", "replace")).strip() if name else ""}

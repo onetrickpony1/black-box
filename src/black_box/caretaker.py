@@ -344,6 +344,7 @@ def problems(store: Store, schedule, now: datetime, state: dict) -> dict[str, tu
     out.update({k: v for k, v in _mail(store, now).items() if not waking or k in state["problems"]})
     if unavailable := _claude(store, now, state):
         out["claude"] = unavailable
+    out.update(_calendars(store, now, state))
     from . import texts
 
     if signal := texts.problem(now):
@@ -457,6 +458,40 @@ def _claude(store: Store, now: datetime, state: dict) -> tuple[str, str] | None:
         text += f" and {giving_way.checks_text([h['name'] for h in held])} {'is' if len(held) == 1 else 'are'} paused"
     return f"{text}. " + ("Signing in again can only be done at the computer. Nothing gets lost: the mail is sorted after that."
                           if "signed out" in why else "It is tried again by itself, and nothing gets lost."), "Claude"
+
+
+NO_CALENDAR = {"gone": "its iCal address doesn't exist any more", "refused": "its iCal address refuses me",
+               "page": "its iCal address gives something that isn't a calendar, such as a sign-in page"}
+
+
+def _calendars(store: Store, now: datetime, state: dict) -> dict[str, tuple[str, str]]:
+    """iCal addresses that stopped working, which only the owner can put right. New ones are said by day where they are."""
+    from . import calendar, mail
+    from .config import ConfigError, load_config
+
+    told = {k: (v["text"], v["label"]) for k, v in state["problems"].items() if k.startswith("calendar:") and v.get("told")}
+    here = travel.local(now, travel.owner_zone(store.root, now))
+    if not DAYTIME[0] <= here.hour < DAYTIME[1]:
+        return told
+    try:
+        urls = load_config().calendar_ics
+    except ConfigError:
+        return told  # told as such
+    out = {}
+    for n, url in enumerate(urls, 1):
+        if not (wrong := calendar.broken(url)):
+            continue
+        name = mail.clean_line(wrong["name"], 60)
+        which = "your calendar" if len(urls) == 1 else f'your calendar "{name}"' if name else \
+            f"one of your calendars (number {n} in calendar_ics)"
+        made = wrong["copy"]
+        instead = (f"I use the copy from {travel.show(made, store.root, now)} for a week at most, so what has changed since "
+                   "then is missing.") if made else "What is in it is missing from everything I tell you."
+        out[f"calendar:{calendar._copy(url).stem}"] = (
+            f"I can't read {which}: {NO_CALENDAR.get(wrong['why'], NO_CALENDAR['page'])}. {instead} Copy the address again "
+            "from the calendar's own settings and put it in calendar_ics in my settings file (config.toml) at the computer.",
+            f"reading {which}")
+    return out
 
 
 def _backup(store: Store, schedule, now: datetime, state: dict) -> tuple[str, str] | None:

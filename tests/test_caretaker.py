@@ -1,7 +1,10 @@
 """The caretaker: problems with the computer are told once, again after a day, and when they clear; a wrong-number
 outage is told when messages get through again; the Sunday house report sums the week up."""
 
+import io
 import json
+import os
+import urllib.error
 from datetime import datetime, timedelta
 
 import pytest
@@ -119,6 +122,77 @@ def test_a_crashed_presence_watcher_is_told_but_one_simply_not_running_is_not(bo
     healthy_computer.states[caretaker.PRESENCE] = "failed"
     look(box, NOW + timedelta(minutes=5), phone)
     assert "when you're at the computer" in phone.sent[0] and "journalctl" not in phone.sent[0]
+
+
+@pytest.fixture
+def calendars(monkeypatch):
+    """Gives look(now, answer): the caretaker looks, and each iCal address answers with that text or HTTP error."""
+    from black_box import calendar
+
+    gives = {}
+
+    def answer(url, timeout):
+        if isinstance(gives["now"], int):
+            raise urllib.error.HTTPError(url, gives["now"], "no", {}, None)
+        return io.BytesIO(gives["now"])
+
+    monkeypatch.setattr(calendar.urllib.request, "urlopen", answer)
+
+    def at(box, now, phone, what):
+        gives["now"] = what
+        monkeypatch.setattr(calendar.time, "time", lambda: now.timestamp())
+        return look(box, now, phone)
+
+    return at
+
+
+def addresses(*urls):
+    file = caretaker._path().parent / "config.toml"
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(f"calendar_ics = {json.dumps(urls)}\n")
+    return urls
+
+
+def test_an_ical_address_that_stopped_working_is_told_once_and_cleared(box, calendars):
+    from black_box import calendar
+
+    phone = Phone()
+    [url] = addresses("https://calendar.example/private-abc123/basic.ics")
+    calendars(box, NOW, phone, 404)
+    calendar._fetch(url)  # the brief asked, and got nothing
+    for minutes in range(5, 23 * 60, 5):
+        calendars(box, NOW + timedelta(minutes=minutes), phone, 404)
+    assert phone.sent == [
+        "⚠️ I can't read your calendar: its iCal address doesn't exist any more. What is in it is missing from everything I "
+        "tell you. Copy the address again from the calendar's own settings and put it in calendar_ics in my settings file "
+        "(config.toml) at the computer."]
+    for hours in range(24, 96, 6):  # NOW is noon, so some of these are at night
+        calendars(box, NOW + timedelta(hours=hours), phone, 404)
+    assert len(phone.sent) == 2 and phone.sent[1].startswith("⚠️ Still not fixed: I can't read your calendar")
+    good = b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n"
+    calendars(box, NOW + timedelta(hours=98), phone, good)
+    assert phone.sent[2:] == ["✅ All fine again: reading your calendar."]
+    assert "abc123" not in caretaker._path().read_text() + "".join(phone.sent)
+
+
+def test_a_broken_ical_address_says_which_calendar_and_waits_for_the_day(box, calendars):
+    from black_box import calendar
+
+    phone = Phone()
+    _, second = addresses("https://calendar.example/one.ics", "https://calendar.example/two.ics")
+    calendars(box, NOW, phone, b"BEGIN:VCALENDAR\r\nX-WR-CALNAME:Choir\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n")
+    calendar._fetch(second)
+    os.utime(calendar._copy(second), (NOW.timestamp(), NOW.timestamp()))
+    calendars(box, NOW + timedelta(hours=11), phone, b"<title>Sign in</title>")
+    calendar._fetch(second)  # at 23:00
+    calendars(box, NOW + timedelta(hours=13), phone, b"<title>Sign in</title>")
+    assert phone.sent == []
+    calendars(box, NOW + timedelta(hours=21), phone, b"<title>Sign in</title>")
+    assert phone.sent == [
+        '⚠️ I can\'t read your calendar "Choir": its iCal address gives something that isn\'t a calendar, such as a sign-in '
+        "page. I use the copy from Mon 21 Dec 12:00 for a week at most, so what has changed since then is missing. Copy the "
+        "address again from the calendar's own settings and put it in calendar_ics in my settings file (config.toml) at the "
+        "computer."]
 
 
 def test_mail_not_read_for_hours_is_told(box, monkeypatch):

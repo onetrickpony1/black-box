@@ -1,8 +1,12 @@
 """Calendar events (recurring ones too) reach the brief and the journal, and Plex history reaches the journal."""
 
+import http.client
+import io
 import json
+import os
 import time
-from datetime import UTC, date, datetime
+import urllib.error
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
@@ -129,6 +133,112 @@ def test_one_cancelled_day_of_a_repeating_ical_event_is_left_out():
         patch.setattr(calendar, "_fetch", lambda url, wait=30: both)
         got = calendar.events(Config(calendar_ics=["x"]), date(2026, 12, 1), date(2026, 12, 31))
     assert [e["start"][:10] for e in got] == ["2026-12-08", "2026-12-22"]
+
+
+ADDRESS = "https://calendar.example/private-abc123/basic.ics"
+PAGE = b"<!DOCTYPE html><title>Sign in</title>"
+
+
+@pytest.fixture
+def site(monkeypatch):
+    """The address, which gives `answer` (or an HTTP error, for a number), and the clock: `at`, in seconds."""
+    class Site:
+        answer, at, asked = ics(["DTSTART:20261215T100000", "SUMMARY:Choir"]), 1_800_000_000.0, 0
+
+        def open(self, url, timeout):
+            self.asked += 1
+            if isinstance(self.answer, int):
+                raise urllib.error.HTTPError(url, self.answer, "no", {}, None)
+            if isinstance(self.answer, Exception):
+                raise self.answer
+            return io.BytesIO(self.answer)
+
+        def later(self, **ago):
+            self.at += timedelta(**ago).total_seconds()
+
+        def titles(self, strict=True, urls=(ADDRESS,)):
+            day = date(2026, 12, 15)
+            got = calendar.events(Config(calendar_ics=list(urls)), day, day, strict=strict)
+            return [e["title"] for e in got]
+
+    fake = Site()
+    monkeypatch.setattr(calendar.urllib.request, "urlopen", fake.open)
+    monkeypatch.setattr(calendar.time, "time", lambda: fake.at)
+    monkeypatch.setattr(calendar.Path, "write_bytes", lambda path, data, write=calendar.Path.write_bytes: (
+        write(path, data), os.utime(path, (fake.at, fake.at)))[0])
+    return fake
+
+
+def test_an_ical_address_is_read_once_in_fifteen_minutes(site):
+    assert site.titles() == site.titles() == ["Choir"] and site.asked == 1
+    site.later(minutes=16)
+    site.answer = ics(["DTSTART:20261215T100000", "SUMMARY:Band"])
+    assert site.titles() == ["Band"] and site.asked == 2
+
+
+@pytest.mark.parametrize("answer", [PAGE, b"", 404, 503, OSError("offline"), http.client.IncompleteRead(b"BEGIN"),
+                                    b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:1\r\n"])
+def test_an_ical_address_that_gives_no_calendar_never_reads_as_an_empty_one(site, answer):
+    good, site.answer = site.answer, answer
+    with pytest.raises(calendar.Unread):
+        site.titles()
+    assert site.titles(strict=False) == []
+    site.answer = good
+    assert site.titles() == ["Choir"]
+    site.answer = answer
+    site.later(days=6)
+    assert site.titles() == ["Choir"]  # the last copy, which is still there
+    site.later(days=2)
+    with pytest.raises(calendar.Unread):  # too old to go by
+        site.titles()
+    site.answer = good
+    assert site.titles() == ["Choir"]
+
+
+def test_a_web_page_kept_from_before_isnt_read_as_a_calendar(site):
+    path = calendar._copy(ADDRESS)
+    path.parent.mkdir(parents=True)
+    path.write_bytes(PAGE)
+    assert site.titles() == ["Choir"]
+
+
+def test_a_calendar_that_cant_be_understood_is_unread(monkeypatch):
+    monkeypatch.setattr(calendar, "_fetch", lambda url, wait=30: b"BEGIN:VCALENDAR\r\nnonsense\r\nEND:VCALENDAR")
+    cfg, day = Config(calendar_ics=[ADDRESS]), date(2026, 12, 15)
+    with pytest.raises(calendar.Unread) as wrong:
+        calendar.events(cfg, day, day, strict=True)
+    assert "abc123" not in str(wrong.value) and calendar.events(cfg, day, day) == []
+
+
+def test_an_ical_address_counts_as_broken_after_an_hour_and_until_it_works(site):
+    assert calendar.broken(ADDRESS) is None
+    good = site.answer = site.answer.replace(b"VERSION:2.0", b"VERSION:2.0\r\nX-WR-CALNAME:Choir\\, band")
+    site.titles()
+    site.later(hours=1)
+    site.answer = 404
+    site.titles()
+    assert calendar.broken(ADDRESS) is None  # it may be a hiccup
+    site.later(minutes=59)
+    assert calendar.broken(ADDRESS) is None and site.asked == 2
+    site.later(minutes=1)
+    assert calendar.broken(ADDRESS) == {"why": "gone", "name": "Choir, band", "copy": datetime.fromtimestamp(1_800_000_000)}
+    assert calendar.broken(ADDRESS) and site.asked == 3  # known, and not asked again for an hour
+    site.later(days=7)
+    assert calendar.broken(ADDRESS)["copy"] is None  # too old to use
+    site.answer = good
+    site.later(hours=1)
+    assert calendar.broken(ADDRESS) is None
+
+
+def test_being_offline_isnt_a_broken_address(site):
+    site.answer = OSError("offline")
+    for _ in range(3):
+        site.titles(strict=False)
+        site.later(hours=5)
+    assert calendar.broken(ADDRESS) is None
+    site.answer = 503
+    site.titles(strict=False)
+    assert calendar.broken(ADDRESS) is None
 
 
 def test_the_brief_puts_the_calendar_with_reminders(tmp_path, monkeypatch):

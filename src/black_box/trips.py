@@ -102,7 +102,10 @@ def _ask(cfg: Config, prompt: str, start: date, end: date, timeout: float, **wor
     fill = {"start": start.isoformat(), "end": end.isoformat(),
             "rules": RULES.format(who=f" (one of {who})" if who else ""), **words}
     if cfg.calendar_ics:
-        events = calendar.events(cfg, start, end)
+        try:
+            events = calendar.events(cfg, start, end, strict=True)
+        except calendar.Unread:
+            return None
         source = "My calendar's events, as JSON:\n" + json.dumps(events, ensure_ascii=False)
         answer = usage.counted("calendar", diarist.ask_claude)(prompt.format(source=source, **fill), cfg.calendar_model)
     elif cfg.calendar_connector:

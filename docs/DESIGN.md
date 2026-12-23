@@ -927,7 +927,7 @@ demand.
   own tick and drive reading included) from the journal since the last look, free space on `/` and the home folder
   (under 15 GB, or under 10% on a disk smaller than 150 GB), a presence watcher that crashed (not one simply not running without a desktop), mail
   not read for three hours (not counted in the first 15 minutes after the computer wakes, while the network comes
-  back), mail waiting because Claude is unavailable, Signal gone quiet, a `config.toml` that can't be read or has a setting of
+  back), mail waiting because Claude is unavailable, an iCal address that stopped working, Signal gone quiet, a `config.toml` that can't be read or has a setting of
   the wrong kind, and with `backup_dir` set, no backup in 48 hours (from `backup.json`; the folder isn't looked in).
 - Each problem is sent once, once more after 24 hours if it is still there, and cleared with "All fine again". Several found
   in one look are one message. State is in `caretaker.json` in the config folder.
@@ -1100,7 +1100,9 @@ Steam play sessions, a larger search model that knows Maltese (about 2 GB), and 
   code about every two months.
 - **Plex can run on another computer.** Its history is read over the network with a Plex token kept in the config.
 - **The calendar is Google Calendar,** read through the Google Calendar connector on your Claude account, so it
-  needs no setup. A private iCal address (`calendar_ics`) works too and costs no Claude run.
+  needs no setup. A private iCal address (`calendar_ics`) works too and costs no Claude run. When it can't be read, its
+  last copy is used for a week. When it no longer exists or gives something else than a calendar, the caretaker says so once
+  that is still the case an hour later.
 - **The morning brief is at 09:00 and the Sunday digest is on.** Both can be changed by asking in the chat.
 
 - **All of iCloud Drive is read** (see Reading the whole drive).
