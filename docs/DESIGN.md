@@ -482,7 +482,9 @@ made up. `sheet.py` writes the PDF without a library. Days without hours aren't 
 (`set_location`), and from their calendar, whose journeys ("Sam flight to Malta") only a Claude run can tell. That run
 is `black-box trips`, once a day, started by the tick as a process of its own so reminders never wait for it. The trips
 found are kept in `trips.json` in the config folder. A stretch away runs from landing to the journey back; home is the
-computer's time zone. It is used three ways:
+computer's time zone. A stay may begin on the day the one before it ends, or the day of a flight: then they move on that
+day. Inside, all of this is on the computer's clock; when they arrive in a place and leave it is said on that place's
+clock, and when they are home on home's. It is used three ways:
 
 - **A parcel due while away** is told once. When the email gives a delivery address at home and the carrier is one
   black-box knows, it offers an errand to move the delivery. When the email gives no address the message says "if it's

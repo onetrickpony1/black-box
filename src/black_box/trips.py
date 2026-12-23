@@ -128,6 +128,10 @@ def _line(value: object, limit: int = 120) -> str:
     return clean_line(redact(strip_links(value)), limit) if isinstance(value, str) else ""
 
 
+def _is_day(value: object) -> bool:
+    return len(str(value)) == 10
+
+
 def _moment(value: object, end: bool = False) -> datetime | None:
     """A calendar's time as the computer's local time. An all-day end is the end of that day."""
     try:
@@ -179,8 +183,9 @@ def _write(state: dict) -> None:
 
 def spans(root: Path, now: datetime | None = None) -> list[dict]:
     """Each stretch away from home, soonest first: {"place", "tz", "from", "to" (when they leave, None if not known),
-    "back" (when they land again), "why", and "leaves" (when the journey there begins) and "home" (whether they land there)
-    where that is known}. Times are the computer's local time."""
+    "back" (when they land again), "why", "days" (which of these are known by their day alone), and "leaves" (when the
+    journey there begins) and "home" (whether they land there) where that is known}. Times are the computer's local time:
+    `there` gives them as the owner reads them."""
     now = now or datetime.now()
     home = travel.zone_name(travel.pc_zone())
     legs: list[dict] = []
@@ -190,7 +195,8 @@ def spans(root: Path, now: datetime | None = None) -> list[dict]:
         if start is None or not t.get("tz"):
             continue
         row = {"place": str(t.get("place")), "tz": t["tz"], "from": start, "to": max(end or start, start),
-               "last": max(_moment(t.get("end")) or start, start).date(), "why": f"calendar: {t.get('title')}"}
+               "last": max(_moment(t.get("end")) or start, start).date(), "why": f"calendar: {t.get('title')}",
+               "days": {k for k, v in (("from", t["start"]), ("to", t.get("end") or t["start"])) if _is_day(v)}}
         (stays if t.get("kind") == "stay" else legs).append(row)
     flights, booked = travel.bookings(root, now)
     for f in flights:
@@ -200,12 +206,12 @@ def spans(root: Path, now: datetime | None = None) -> list[dict]:
         lands = travel.pc_time(datetime.fromisoformat(f["arrives_at"])) if f["arrives_at"] else leaves
         place = travel.place_of(f["to_tz"]) if not f["to"] or re.fullmatch(r"[A-Z]{3}", f["to"]) else f["to"]
         legs.append({"place": place, "tz": f["to_tz"], "from": leaves, "to": max(lands, leaves),
-                     "why": f"flight {f['flight']}"})
+                     "why": f"flight {f['flight']}", "days": set()})
     for s in booked:
         start, end = _moment(s["from"]), _moment(s["to"])
         if s["tz"] and start and end and end > start:
             stays.append({"place": s["city"] or s["place"], "tz": s["tz"], "from": start, "to": end, "last": end.date(),
-                          "why": f"stay at {s['place']}"})
+                          "why": f"stay at {s['place']}", "days": {k for k in ("from", "to") if _is_day(s[k])}})
     legs.sort(key=lambda leg: leg["to"])
     out: list[dict] = []
     for i, leg in enumerate(legs):
@@ -216,7 +222,9 @@ def spans(root: Path, now: datetime | None = None) -> list[dict]:
         if onward and onward["from"] - leg["to"] < SHORTEST:
             continue
         out.append({"place": leg["place"], "tz": leg["tz"], "leaves": leg["from"], "from": leg["to"], "to": onward and onward["from"],
-                    "back": onward and onward["to"], "home": bool(onward) and onward["tz"] == home, "why": leg["why"]})
+                    "back": onward and onward["to"], "home": bool(onward) and onward["tz"] == home, "why": leg["why"],
+                    "days": {{"from": "leaves", "to": "from"}[k] for k in leg["days"]} | {
+                        {"from": "to", "to": "back"}[k] for k in (onward["days"] if onward else ())}})
     out += _between([s for s in stays if s["tz"] != home], out)
     out = _said(root, out, now, home)
     return sorted(out, key=lambda o: o["from"])
@@ -228,16 +236,19 @@ def _between(stays: list[dict], flown: list[dict]) -> list[dict]:
     its days alone ends on paper at the midnight that day begins (from the mail) or ends (from the calendar)."""
     out: list[dict] = []
     for s in sorted(stays, key=lambda s: s["from"]):
-        s = {**s, "back": s["to"]}
+        s = {**s, "back": s["to"], "days": s["days"] | ({"back"} if "to" in s["days"] else set())}
         if _flown(s, flown):
             continue
         for o in out:
             if o["from"] < s["from"] and s["from"].date() == o["last"]:  # on to the next one that day
-                o["to"], o["back"] = min(o["to"], s["from"]), s["from"]
+                if s["from"] < o["to"]:
+                    _take(o, "to", s, "from")
+                _take(o, "back", s, "from")
             elif s["from"] < o["to"]:
                 if s["tz"] == o["tz"] and s["to"] - o["to"] <= timedelta(days=1):
                     s["to"] = s["from"]  # the same stay told twice
-                s["from"] = max(s["from"], o["to"])
+                if s["from"] < o["to"]:
+                    _take(s, "from", o, "to")
         if s["to"] > s["from"]:
             out.append(s)
     return [{k: v for k, v in s.items() if k != "last"} for s in out]
@@ -250,12 +261,32 @@ def _flown(s: dict, flown: list[dict]) -> bool:
         if leaves.date() > s["last"] or s["from"] > until:
             continue
         if s["tz"] != o["tz"] and o["from"].date() < s["from"].date() == until.date():
-            s["from"] = until
+            _take(s, "from", {**o, "back": until}, "back")
         elif s["tz"] != o["tz"] and s["from"].date() < leaves.date() == s["last"]:
-            s["to"], s["back"] = leaves, o["from"]
+            _take(s, "to", o, "leaves")
+            _take(s, "back", o, "from")
         else:
             return True
     return False
+
+
+def _take(row: dict, key: str, other: dict, its: str) -> None:
+    """Puts another row's moment in this one, with whether it is known by its day alone."""
+    row[key] = other[its]
+    row["days"] = row["days"] - {key} | ({key} if its in other["days"] else set())
+
+
+def there(span: dict, key: str) -> datetime | None:
+    """When they arrive in a place ("from") or leave it ("to"), on that place's clock. A day alone stays that day."""
+    moment = span[key]
+    return moment if moment is None or key in span["days"] else travel.local(moment, travel.zone(span["tz"]))
+
+
+def clocks(span: dict, now: datetime) -> tuple[str, str]:
+    """What to put behind a time there and one at home: " (Tokyo time)" and " (Rome time)", or "" twice for one clock."""
+    if travel.equivalent(travel.zone(span["tz"]), travel.pc_zone(), now):
+        return "", ""
+    return f" ({span['place']} time)", f" ({home_name()} time)"
 
 
 def _until(span: dict) -> datetime:
@@ -268,7 +299,8 @@ def _said(root: Path, out: list[dict], now: datetime, home: str) -> list[dict]:
     since = _moment(here["since"]) if here["since"] else None
     if here["by"] != "you" or since is None:
         return out
-    if travel.zone_name(travel.zone(here["tz"])) != home:  # it was written on that place's clock
+    if datetime.fromisoformat(here["since"]).tzinfo is None and travel.zone_name(travel.zone(here["tz"])) != home:
+        # written by hand, on that place's clock
         since = travel.pc_time(travel.aware(since, travel.zone(here["tz"])))
     current = [o for o in out if o["from"] <= now < _until(o)]
     if here["place"] == travel.HOME:
@@ -286,7 +318,8 @@ def _said(root: Path, out: list[dict], now: datetime, home: str) -> list[dict]:
     until = travel.pc_time(travel.aware(datetime.fromisoformat(here["until"]), travel.zone(tz))) \
         if here["until"] else None
     return [o for o in out if o not in current] + [
-        {"place": here["place"], "tz": tz, "from": since, "to": until, "back": until, "why": "you said so"}]
+        {"place": here["place"], "tz": tz, "from": since, "to": until, "back": until, "why": "you said so",
+         "days": set()}]
 
 
 def at(root: Path, moment: datetime, now: datetime | None = None) -> dict | None:
@@ -307,7 +340,7 @@ def day_text(moment: datetime | date) -> str:
 def away_text(span: dict, now: datetime) -> str:
     """"you're in Rome until Thu 4 Mar"."""
     be = "you're" if span["from"] <= now else "you'll be"
-    return f"{be} in {span['place']}" + (f" until {day_text(span['to'])}" if span["to"] else "")
+    return f"{be} in {span['place']}" + (f" until {day_text(there(span, 'to'))}" if span["to"] else "")
 
 
 def home_name() -> str:
@@ -316,13 +349,20 @@ def home_name() -> str:
 
 def coming(root: Path, now: datetime) -> list[dict]:
     """Where they are away now and next, for the chat. leaves is when they set off again, home_from when they are back:
-    after a flight, once it has landed."""
+    after a flight, once it has landed. clocks says whose time each is in, when home has another."""
     def iso(moment: datetime | None) -> str:
         return moment.isoformat(timespec="minutes") if moment else "not known"
 
-    return [{"place": o["place"], "from": iso(o["from"]), "leaves": iso(o["to"]), "home_from": iso(o["back"]),
-             "known_from": o["why"]}
-            for o in spans(root, now) if _until(o) > now][:5]
+    out = []
+    for o in [o for o in spans(root, now) if _until(o) > now][:5]:
+        leaves, back = there(o, "to"), o["back"]
+        if back and back == o["to"] and leaves.time() == datetime.min.time():
+            back = leaves  # only the day is known
+        out.append({"place": o["place"], "from": iso(there(o, "from")), "leaves": iso(leaves), "home_from": iso(back),
+                    "known_from": o["why"]})
+        if clocks(o, now)[0]:
+            out[-1]["clocks"] = f"from and leaves are {o['place']} time, home_from is {home_name()} time"
+    return out
 
 
 # an appointment confirmed by email

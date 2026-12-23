@@ -311,8 +311,8 @@ def build(root: Path) -> FastMCP:
         wants to know, in their words, always. It answers at once from a copy read as_of, of the last two weeks and the
         coming year. When that isn't enough it gives what is known, with a note: do what the note says, and the rest reaches the
         owner by itself. fresh=true reads the calendar again, only when they say something in it has just changed. away:
-        the trips they are on or have coming up. When problem is there the calendar couldn't be read: say so, never that
-        nothing is on."""
+        the trips they are on or have coming up (clocks in it says whose time is whose). When problem is there the calendar
+        couldn't be read: say so, never that nothing is on."""
         from .ahead import REACH, answer
         from .calendar import Unread
         from .trips import coming
@@ -1053,7 +1053,7 @@ def build(root: Path) -> FastMCP:
         """Where the owner is as far as black-box knows: the place, its time zone and local time, since and until
         when, what set it (the owner, a flight, the end date), and the last places they were. away lists their trips now
         and coming up, from the calendar and the flights in the mail: it can know of one that place doesn't show, when
-        that place is on the same clock as home."""
+        that place is on the same clock as home. clocks in it says whose time is whose."""
         from .travel import describe
         from .trips import coming
 

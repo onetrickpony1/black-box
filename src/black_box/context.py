@@ -263,19 +263,21 @@ def profile(root: Path) -> list[str]:
 
 
 def whereabouts(root: Path, now: datetime) -> str:
-    """"The owner is in Rome, not at home. They leave on Mon 4 May at 09:00 and are home from Mon 4 May 11:30." ""
-    when they are at home with no trip coming up."""
+    """"The owner is in Rome, not at home. They leave on Mon 4 May at 09:00 and are home from Mon 4 May 11:30." When they
+    leave is on the clock where they are, when they are home on the clock there: named when the two differ. "" when they
+    are at home with no trip coming up."""
     from . import travel, trips
 
     spans = trips.spans(root, now)
     here = next((s for s in spans if s["from"] <= now < trips._until(s)), None)
     if here:
         text = f"The owner is in {here['place']}, not at home"
-        if here["to"]:
-            text += f". They leave on {trips.day_text(here['to'])} at {here['to']:%H:%M}" if here["to"].time() != \
-                datetime.min.time() else f" until {trips.day_text(here['to'])}"
+        there, home = trips.clocks(here, now)
+        if leaves := trips.there(here, "to"):
+            text += f". They leave on {trips.day_text(leaves)} at {leaves:%H:%M}{there}" if leaves.time() != \
+                datetime.min.time() else f" until {trips.day_text(leaves)}"
         if here["back"] and here["back"] != here["to"]:
-            text += f" and are home from {trips.day_text(here['back'])} {here['back']:%H:%M}"
+            text += f" and are home from {trips.day_text(here['back'])} {here['back']:%H:%M}{home}"
         return text + "."
     place = travel.read(root)["place"]
     text = HOME if place == travel.HOME else f"The owner is in {place}"
@@ -283,8 +285,8 @@ def whereabouts(root: Path, now: datetime) -> str:
     if not nxt and text == HOME:
         return ""
     if nxt:
-        text += f". Next trip: {nxt['place']}, there from {trips.day_text(nxt['from'])}" + (
-            f" to {trips.day_text(nxt['to'])}" if nxt["to"] else "")
+        text += f". Next trip: {nxt['place']}, there from {trips.day_text(trips.there(nxt, 'from'))}" + (
+            f" to {trips.day_text(trips.there(nxt, 'to'))}" if nxt["to"] else "")
     return text + "."
 
 

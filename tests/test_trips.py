@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta
 
 import pytest
 
-from black_box import calendar, errands, offers, suggestions, there_and_back, travel, trips
+from black_box import calendar, context, errands, offers, suggestions, there_and_back, travel, trips
 from black_box.store import FilingError, Store
 from tests_mail import mail, parcel
 
@@ -210,6 +210,67 @@ def test_a_stay_by_train_before_or_after_a_flight_counts_on_the_day_they_go_on(s
     assert places(store) == [("Paris", "10 00:00", "14 10:40"), ("Lisbon", "14 10:40", "20 18:00"),
                              ("Brussels", "20 18:00", "22 00:00")]
     assert [t["places"] for t in there_and_back.journeys(store.root, WINTER)] == [["Paris", "Lisbon"], ["Brussels"]]
+
+
+# whose clock
+
+HOME_IN_ROME = ("Rome", "Europe/Rome")
+
+
+@pytest.fixture
+def in_rome(store, monkeypatch):
+    from zoneinfo import ZoneInfo
+
+    monkeypatch.setattr(travel, "pc_zone", lambda: ZoneInfo("Europe/Rome"))
+    return store
+
+
+@pytest.mark.parametrize("to, tz, out, leaves, lands, on_there", [
+    ("Tokyo", "Asia/Tokyo", "2027-01-12T08:00", "2027-01-20T07:30", "2027-01-20T18:00", "Wed 20 Jan at 07:30"),
+    ("Tokyo", "Asia/Tokyo", "2027-01-12T08:00", "2027-01-20T08:00", "2027-01-20T18:00", "Wed 20 Jan at 08:00"),  # 00:00
+    ("Tokyo", "Asia/Tokyo", "2027-07-12T08:00", "2027-07-20T06:30", "2027-07-20T15:00", "Tue 20 Jul at 06:30"),  # 23:30
+    ("New York", "America/New_York", "2027-03-10T15:00", "2027-03-19T20:30", "2027-03-20T10:30", "Fri 19 Mar at 20:30")])
+def test_the_chat_is_told_when_they_leave_on_the_clock_where_they_are(in_rome, to, tz, out, leaves, lands, on_there):
+    arrived = datetime.fromisoformat(out)
+    mail(in_rome, [fly("XX1", to, tz, (arrived - timedelta(days=1)).isoformat(timespec="minutes"), out, "Europe/Rome"),
+                   fly("XX2", *HOME_IN_ROME, leaves, lands, tz)], at=NOW)
+    now, back = arrived + timedelta(days=3), datetime.fromisoformat(lands)
+    assert context.whereabouts(in_rome.root, now) == (
+        f"The owner is in {to}, not at home. They leave on {on_there} ({to} time) and are home from {trips.day_text(back)} "
+        f"{back:%H:%M} (Rome time).")
+    [away] = trips.coming(in_rome.root, now)
+    assert (away["from"], away["leaves"], away["home_from"]) == (out, leaves, lands)
+    assert away["clocks"] == f"from and leaves are {to} time, home_from is Rome time"
+    assert trips.away_text(trips.at(in_rome.root, now, now), now) == f"you're in {to} until {on_there[:-9]}"
+    before = arrived - timedelta(days=5)
+    assert context.whereabouts(in_rome.root, before) == (
+        f"The owner is at home. Next trip: {to}, there from {trips.day_text(arrived)} to {on_there[:-9]}.")
+
+
+def test_a_stay_known_by_its_days_stays_on_them_far_away(in_rome, cal):
+    for tz, city in (("Asia/Tokyo", "Tokyo"), ("America/New_York", "New York")):
+        cal.trips = [in_calendar({**PARIS, "tz": tz, "city": city}, "2027-01-13")]
+        look(in_rome, WINTER)
+        [away] = trips.coming(in_rome.root, WINTER)
+        assert (away["from"], away["leaves"], away["home_from"]) == (
+            "2027-01-10T00:00", "2027-01-14T00:00", "2027-01-14T00:00")
+        assert context.whereabouts(in_rome.root, datetime(2027, 1, 12, 9)) == (
+            f"The owner is in {city}, not at home until Thu 14 Jan.")
+
+
+def test_an_end_date_the_owner_gave_is_that_day_where_they_are(in_rome):
+    travel.set_location(in_rome, "Tokyo", until="2027-01-14", now=WINTER)
+    assert context.whereabouts(in_rome.root, WINTER) == "The owner is in Tokyo, not at home until Thu 14 Jan."
+    [away] = trips.coming(in_rome.root, WINTER)
+    assert (away["from"], away["leaves"], away["home_from"]) == (
+        "2027-01-06T20:00", "2027-01-14T00:00", "2027-01-14T00:00")
+
+
+def test_a_place_the_owner_gave_counts_from_that_moment(in_rome):
+    travel.set_location(in_rome, "New York", now=WINTER)
+    span = trips.at(in_rome.root, WINTER, WINTER)
+    assert span["place"] == "New York" and span["from"] == WINTER
+    assert trips.at(in_rome.root, WINTER - timedelta(minutes=1), WINTER) is None
 
 
 # parcels
