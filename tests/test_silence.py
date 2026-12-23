@@ -88,6 +88,15 @@ def record(pc, when, subject, **more):
                                   "important": "Interview" in subject, **more}])
 
 
+def test_a_brief_that_went_out_before_it_was_moved_into_the_gap_isnt_missed(pc):
+    pc.on(hours=7)  # 09:10
+    pc.schedule.mark_ran("brief", datetime(2026, 12, 15, 9, 0))
+    pc.schedule.set_job("brief", at="12:00")
+    pc.off(datetime(2026, 12, 15, 16, 0))
+    pc.on(minutes=5)
+    assert len(pc.sent) == 1 and "brief" not in pc.sent[0]
+
+
 def test_newsletters_are_no_news_and_unsorted_mail_is_waited_for(pc, monkeypatch):
     monkeypatch.setattr(mail, "sort_waiting", lambda *a: [])  # Claude is away
     pc.on(hours=9)  # 11:10

@@ -498,7 +498,7 @@ class Schedule:
                 if not isinstance(since, str) or at.isoformat(timespec="minutes") < since:
                     break
             if ran < at.isoformat(timespec="minutes") and day.isoformat() not in (entry.get("skip") or []) \
-                    and not _ran_that_day(last.get(f"{name}.for"), day, where):
+                    and not _ran_that_day(name, last, day, where):
                 return at
             break
         return None
@@ -525,9 +525,13 @@ class Schedule:
                 info["next"] = travel.local(due[name], where).isoformat(timespec="minutes")
                 info["due_now"] = True
             else:
-                info["next"] = _next_run(entry, here)
+                info["next"] = _next_run(entry, here, lambda day, job=name, on=where: self.ran_for(job, day, on))
             out[name] = info
         return out
+
+    def ran_for(self, job: str, day: date, where) -> bool:
+        """Whether the job already ran for this day, on the clock its time is on."""
+        return _ran_that_day(job, self._ran(), day, where)
 
     def last_ran(self, job: str) -> datetime | None:
         """The scheduled time the job last ran for, or None."""
@@ -712,7 +716,7 @@ class Schedule:
         last, ran = self.last_ran("brief"), self._ran()
         if last is not None and travel.local(last, where).date() == day:
             return "none" if ran.get("brief.gave-up") == ran.get("brief") else "said"
-        if _ran_that_day(ran.get("brief.for"), day, where):
+        if _ran_that_day("brief", ran, day, where):
             return "said"
         due = any(name == "brief" for name, _ in self.jobs_due(now))
         return "later" if due or (here.hour, here.minute) < hm else "none"
@@ -874,13 +878,16 @@ def moment_of(item: dict) -> datetime:
     return travel.aware(datetime.fromisoformat(item["when"]), travel.zone(item.get("tz")))
 
 
-def _ran_that_day(stamp: object, day: date, where) -> bool:
-    """Whether the job already ran for this calendar day on another clock: flying west, Tuesday's brief that went
-    out in Malta isn't sent again when it is Tuesday 9:00 in New York."""
+def _ran_that_day(job: str, last: dict, day: date, where) -> bool:
+    """Whether the job already ran for this calendar day, going by tick.json (`last`): given a later time after it ran, it
+    waits for the next day, and flying west, Tuesday's brief that went out in Malta isn't sent again when it is Tuesday
+    9:00 in New York. One that was given up didn't run, so on the same clock a new time that day still counts."""
+    stamp = last.get(f"{job}.for")
     if not isinstance(stamp, str) or " " not in stamp:
         return False
     ran_day, ran_zone = stamp.split(" ", 1)
-    return ran_day == day.isoformat() and ran_zone != travel.zone_name(where)
+    gave_up = last.get(f"{job}.gave-up") == last.get(job)
+    return ran_day == day.isoformat() and (ran_zone != travel.zone_name(where) or not gave_up)
 
 
 def wrong_number_sender(chat: str = CHAT, command: str = "") -> Callable[..., bool]:
@@ -912,15 +919,17 @@ def wrong_number_sender(chat: str = CHAT, command: str = "") -> Callable[..., bo
     return send
 
 
-def _next_run(entry: dict, now: datetime) -> str | None:
-    """The next time after now that a job runs, over the coming 8 days, or None (off, or every day skipped)."""
+def _next_run(entry: dict, now: datetime, ran: Callable[[date], bool] = lambda day: False) -> str | None:
+    """The next time after now that a job runs, over the coming 8 days, or None (off, or every day skipped). ran: whether it
+    ran for a day already, which a time later that day doesn't bring round again."""
     hm = _clock(entry.get("at", ""))
     if entry.get("off") or hm is None:
         return None
     for ahead in range(9):
         day = now.date() + timedelta(days=ahead)
         at = datetime.combine(day, datetime.min.time()).replace(hour=hm[0], minute=hm[1])
-        if at > now and runs_on(entry.get("days", "daily"), day) and day.isoformat() not in (entry.get("skip") or []):
+        if at > now and runs_on(entry.get("days", "daily"), day) and day.isoformat() not in (entry.get("skip") or []) \
+                and not ran(day):
             return at.isoformat(timespec="minutes")
     return None
 

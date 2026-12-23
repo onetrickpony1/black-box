@@ -115,7 +115,8 @@ def _missed(schedule, start: datetime, now: datetime) -> dict:
             wall = datetime.combine(day, datetime.min.time()).replace(hour=hm[0], minute=hm[1])
             goes = name in late and travel.local(late[name], where).date() == day and (name != "checkin" or day == here.date())
             if begun <= travel.aware(wall, where) < travel.aware(now, pc) and runs_on(entry["days"], day) \
-                    and day.isoformat() not in (entry.get("skip") or []) and not goes:
+                    and day.isoformat() not in (entry.get("skip") or []) and not goes \
+                    and not schedule.ran_for(name, day, where):
                 jobs.append(name)
             day += timedelta(days=1)
     return {"reminders": reminders, "jobs": jobs}

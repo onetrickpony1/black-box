@@ -117,6 +117,54 @@ def test_jobs_run_once_a_day_and_a_missed_one_runs_late_but_not_too_late(sched):
     assert ran == [datetime(2026, 12, 14, 9, 0), datetime(2026, 12, 15, 9, 0)]
 
 
+def test_a_job_moved_to_a_later_time_after_it_ran_waits_for_the_next_day(sched):
+    ran = []
+    jobs = {"brief": lambda at: ran.append(at) or "brief text"}
+    at = lambda day, *clock: sched.tick(lambda t: True, jobs, now=datetime(2026, 12, day, *clock))
+    at(14, 9, 0)
+    sched.set_job("brief", at="10:00")
+    assert sched.status(datetime(2026, 12, 14, 9, 30))["brief"]["next"] == "2026-12-15T10:00"  # what the chat says
+    at(14, 10, 0)
+    assert ran == [datetime(2026, 12, 14, 9, 0)]
+    # moved before it ran that day: it runs at the new time, later or earlier
+    sched.set_job("brief", at="11:00")
+    assert sched.status(datetime(2026, 12, 15, 8, 0))["brief"]["next"] == "2026-12-15T11:00"
+    at(15, 10, 0)
+    at(15, 11, 0)
+    sched.set_job("brief", at="08:00")
+    at(15, 11, 5)
+    at(16, 8, 0)
+    assert ran[1:] == [datetime(2026, 12, 15, 11, 0), datetime(2026, 12, 16, 8, 0)]
+
+
+def test_a_job_moved_after_midnight_doesnt_run_again_for_the_day_before(sched):
+    ran = []
+    at = lambda *when: sched.tick(lambda t: True, {"diary": lambda at: ran.append(at)}, now=datetime(2026, 12, *when))
+    at(14, 23, 45)
+    sched.set_job("diary", at="23:55")
+    at(15, 0, 5)
+    assert ran == [datetime(2026, 12, 14, 23, 45)]
+    at(15, 23, 55)
+    assert ran[1:] == [datetime(2026, 12, 15, 23, 55)]
+
+
+def test_a_job_that_was_given_up_still_runs_at_a_new_time_that_day(sched):
+    sent = []
+    send = lambda t: sent.append(t) or True
+
+    def broken(at):
+        raise RuntimeError("disk full")
+
+    for minute in (0, 10, 30, 60):
+        sched.tick(send, {"brief": broken}, now=datetime(2026, 12, 14, 9, 0) + timedelta(minutes=minute))
+    assert any("didn't work" in t for t in sent)
+    sched.set_job("brief", at="12:00")
+    assert sched.status(datetime(2026, 12, 14, 11, 0))["brief"]["next"] == "2026-12-14T12:00"
+    for minute in (0, 1):
+        sched.tick(send, {"brief": lambda at: "brief text"}, now=datetime(2026, 12, 14, 12, minute))
+    assert sent.count("brief text") == 1
+
+
 def test_job_times_change_and_turn_off(sched):
     assert sched.set_job("brief", at="8:00", days="mon, wed,fri") == {"at": "08:00", "days": "mon,wed,fri"}
     assert sched.jobs()["digest"] == {"at": "18:00", "days": "sun"}

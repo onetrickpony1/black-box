@@ -905,7 +905,7 @@ demand.
   zone is made a real moment (`zoneinfo`, summer time included: a time the clocks skip runs an hour on, one that
   happens twice runs once) and compared with now; the late limits count real hours. At home it is the plain clock
   arithmetic it always was. Each job also records the day it ran for and on which clock (`brief.for`), so a day is
-  never run twice after a move: flying west, Monday's brief sent in Malta isn't sent again at 09:00 Monday in New
+  never run twice, neither when the job gets a later time after it ran nor after a move: flying west, Monday's brief sent in Malta isn't sent again at 09:00 Monday in New
   York.
 - A reminder keeps its wall-clock time and its zone (`tz`): "tomorrow at 10" set in Tokyo is 10:00 Tokyo, a fixed
   moment. A repeating reminder moves to the new zone at the same clock time when the owner moves, unless that time
