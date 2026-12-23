@@ -39,6 +39,22 @@ def test_a_head_that_is_never_closed_hides_nothing(end):
     assert text.split() == ["Total", "EUR", "12.50"]
 
 
+@pytest.mark.parametrize("markup, text", [
+    ("&euro; 12<sup>50</sup>", "€ 12.50"), ("<b>1.234</b><sup><small> 50 </small></sup> EUR", "1.234.50 EUR"),
+    ("12,<sup>50</sup>", "12,50"), ("12<sup>,50</sup>", "12,50"), ("<sup>&euro;</sup>12<sup>50", "€12.50"),
+    ("<table><tr><td>12<sup>50<td>7<sup>25</table>", "12.50 7.25"),
+    # what isn't cents
+    ("EUR 12.50<sup>1</sup>", "EUR 12.50 1"), ("EUR 12.50<sup>10</sup>", "EUR 12.50 10"), ("125<sup>1</sup>", "125 1"),
+    ("the 10<sup>th</sup> of May", "the 10th of May"), ("Example<sup>12</sup>", "Example12"), ("80 m<sup>2</sup>", "80 m2")])
+def test_raised_cents_are_cents(markup, text):
+    assert " ".join(mail.html_text(f"<p>{markup}</p>").split()) == text
+
+
+def test_a_price_with_raised_cents_is_printed_as_it_is():
+    text = mail.html_text("<p>Total &euro; 1.234<sup>50</sup></p>")
+    assert mailreceipts.printed(1234.5, text) and not mailreceipts.printed(123450, text)
+
+
 @pytest.fixture
 def two(tmp_path, monkeypatch):
     w = World(tmp_path, monkeypatch, accounts=(OWNER, OTHER))

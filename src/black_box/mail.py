@@ -1136,9 +1136,14 @@ class _HTMLText(html.parser.HTMLParser):
         super().__init__(convert_charrefs=True)
         self.out: list[str] = []
         self.skipping = 0
+        self.raised: int | None = None  # where in `out` a raised number after a digit begins
 
     def handle_starttag(self, tag, attrs):
-        if tag in self.SKIP:
+        if tag == "sup" or tag in self.BREAK or tag in self.CELL:
+            self._lower()
+        if tag == "sup" and self.out and self.out[-1][-1:].isdigit():
+            self.raised = len(self.out)
+        elif tag in self.SKIP:
             self.skipping += 1
         elif tag in self.BREAK:
             self.out.append("\n")
@@ -1146,6 +1151,8 @@ class _HTMLText(html.parser.HTMLParser):
             self.out.append(" ")
 
     def handle_endtag(self, tag):
+        if tag == "sup" or tag in self.BREAK or tag in self.CELL:
+            self._lower()
         if tag in self.SKIP and self.skipping:
             self.skipping -= 1
         elif tag in self.BREAK:
@@ -1154,8 +1161,24 @@ class _HTMLText(html.parser.HTMLParser):
             self.out.append(" ")
 
     def handle_data(self, data):
-        if not self.skipping:
+        if not self.skipping and data:
             self.out.append(data)
+
+    def close(self):
+        super().close()
+        self._lower()
+
+    def _lower(self):
+        """Puts a raised number apart from the digits before it: with a point when it is the cents of a price, "12" with a
+        small raised "50", and with a space when it can't be, as a footnote's."""
+        if self.raised is None:
+            return
+        at, self.raised = self.raised, None
+        number = "".join(self.out[at:]).strip()
+        if re.fullmatch(r"[0-9]+", number):
+            whole = re.search(r"[0-9.,]*$", "".join(self.out[max(0, at - 4):at])).group()
+            cents = len(number) == 2 and not re.search(r"[.,][0-9]{1,2}$", whole)
+            self.out[at:] = [("." if cents else " ") + number]
 
 
 def html_text(markup: str) -> str:
