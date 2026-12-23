@@ -5,8 +5,8 @@ The reminder is set without asking, and the last message says so. Something that
 they are back from a trip. The yes to a question only starts an errand: like every one, it asks again before anything
 final, since the approvals guard.py counts are given inside that errand and nowhere else.
 
-`catch_up`, from the minute tick, tells the owner about an errand that was cut off (the computer went down) and sends a
-result that couldn't be sent.
+`catch_up`, from the minute tick, clears up after an errand that was cut off (the computer went down), tells the owner about
+it and sends a result that couldn't be sent.
 """
 
 from __future__ import annotations
@@ -273,12 +273,39 @@ def tell(channel, folder: Path, run: dict, result: dict, shot: Path | None, now:
 
 # errands that were cut off, and results that didn't get through
 
+def _cut(folder: Path, status: dict, now: datetime) -> bool:
+    """Whether an errand was cut off: it began and hasn't ended, and it isn't running any more."""
+    from . import chat
+
+    since = parse(status.get("since"))
+    return status.get("state") in ("running", "starting") and not chat.is_running(folder, now) and \
+        (status["state"] == "running" or since is None or now - since > STARTING_FOR)
+
+
+def _clear_up(store, now: datetime) -> None:
+    """However long ago an errand was cut off, and a look for a repeat check too: its copy of the browser profile, with the
+    sign-ins, is deleted, and its open question closed."""
+    from . import chat
+
+    for left in [p for name in ("profile", QUESTION) for p in (store.root / "errands").glob(f"*/{name}")]:
+        folder = left.parent
+        status = read_json(folder / STATUS, {}) or {}
+        if status.get("state") != "done" and not _cut(folder, status, now):
+            continue
+        if left.name == "profile":
+            shutil.rmtree(left, ignore_errors=True)
+        else:
+            chat._settle(store, folder, (read_json(left) or {}).get("n"), "", "closed")
+            left.unlink(missing_ok=True)
+
+
 def catch_up(store, send, now: datetime | None = None) -> list[str]:
     """Run by the minute tick. Returns the names of the errands told about."""
     from . import chat
     from .channel import LiveChannel
 
     now = now or datetime.now()
+    _clear_up(store, now)
     told = []
     for folder in chat.folders(store.root)[-20:]:
         run, status = read_json(folder / RUN, {}) or {}, read_json(folder / STATUS, {}) or {}
@@ -288,18 +315,12 @@ def catch_up(store, send, now: datetime | None = None) -> list[str]:
         if since is None or now - since > CUT_OFF_FOR:
             continue
         unsent = status.get("state") == "done" and status.get("told") is False
-        cut = status.get("state") in ("running", "starting") and not chat.is_running(folder, now) and \
-            (status["state"] == "running" or now - since > STARTING_FOR)
+        cut = _cut(folder, status, now)
         if not unsent and not cut:
             continue
         channel = LiveChannel(store.root, run.get("chat", ""), send=send)
         result = read_json(folder / RESULT) or {}
         if cut:
-            question = read_json(folder / QUESTION)
-            if question:
-                chat._settle(store, folder, question.get("n"), "", "closed")
-                (folder / QUESTION).unlink(missing_ok=True)
-            shutil.rmtree(folder / "profile", ignore_errors=True)  # its copy of the sign-ins
             result = result or {"outcome": "failed", "summary": "It was cut off: the computer or the browser stopped "
                                 "halfway. " + (PRESSED if committed(folder) else "Nothing final was done.")}
             result.setdefault("at", now.isoformat(timespec="seconds"))

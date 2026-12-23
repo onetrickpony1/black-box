@@ -3,6 +3,7 @@ next errand offered, a late answer taken up, and a failure that says why and can
 
 import asyncio
 import json
+import os
 import subprocess
 import sys
 from datetime import datetime, timedelta
@@ -365,6 +366,32 @@ def test_an_errand_the_computer_cut_off_is_told_once(store, started):  # noqa: F
     assert "cut off" in sent[0] and sent[0].endswith("Nothing final was done. Try again? (yes / no)")
     assert not (folder / "profile").exists() and len(suggestions.pending(store, now)) == 1
     assert next_step.catch_up(store, lambda t: sent.append(t) or True, now) == [] and len(sent) == 1
+
+
+def test_what_an_errand_cut_off_long_ago_left_is_cleared_up_without_a_word(store):  # noqa: F811
+    now = datetime.now()
+    long_ago = now - timedelta(hours=30)
+
+    def left(name, at, **run):
+        folder = runner.prepare(store.root, name, name=name, now=at, **run)
+        (folder / STATUS).write_text(json.dumps({"state": "running", "pid": 999999999, "since": at.isoformat()}))
+        (folder / "profile").mkdir()
+        (folder / "profile" / "cookies.sqlite").write_text("signed in")
+        (folder / QUESTION).write_text(json.dumps({"n": 1, "text": "Send it?"}))
+        return folder
+    old = left("Kettle return", long_ago)
+    look = left("Table for two", long_ago, check="c1")
+    suggestions.add(store, "errand", "Send it?", {"folder": str(old), "n": 1}, f"errand|{old.name}|1",
+                    expires=now + timedelta(days=1))
+    for n in range(21):  # no longer among the last ones
+        ended(store, {"outcome": "done", "summary": "Sent."}, now - timedelta(minutes=n + 1), name=f"Errand {n}")
+    busy = left("Still going", now)
+    (busy / STATUS).write_text(json.dumps({"state": "running", "pid": os.getpid(), "since": now.isoformat()}))
+    assert next_step.catch_up(store, lambda t: pytest.fail("that is old news"), now) == []
+    for folder in (old, look):
+        assert not (folder / "profile").exists() and not (folder / QUESTION).exists()
+    assert suggestions.pending(store, now) == []
+    assert (busy / "profile" / "cookies.sqlite").exists() and (busy / QUESTION).exists()
 
 
 def test_an_errand_stopped_and_then_cut_off_says_nothing(store):  # noqa: F811

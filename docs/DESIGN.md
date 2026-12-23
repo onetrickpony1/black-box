@@ -677,8 +677,9 @@ needs a yes of its own, since only `ask_owner` gives approvals. It covers only t
   before the final step. Another late answer goes through `follow_up_errand`, as `errand_answer` then says.
 - *It failed.* The message says why, and whether anything final had been done, then "Try again?", three tries at most.
   Never when the last button had been pressed: it may have gone through.
-- *Cut off, or not sent.* The minute tick (`catch_up`) tells about an errand the computer cut off in the last day,
-  deletes its copy of the browser profile, and sends a result that didn't get through (`told` false in `status.json`).
+- *Cut off, or not sent.* The minute tick (`catch_up`) deletes the copy of the browser profile an errand left when the
+  computer cut it off, and closes its question, however long ago that was. It tells about one cut off in the last day, and
+  sends a result that didn't get through (`told` false in `status.json`).
 - *Stopped by the owner.* The chat says so, so no message follows, unless a final button had been pressed.
 
 **The chat.** A question goes out as one message, a screenshot of the page with the question under it, which is a
