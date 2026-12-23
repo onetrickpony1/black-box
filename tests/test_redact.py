@@ -599,6 +599,66 @@ def test_a_password_after_other_labels_in_a_sentence_or_on_the_next_line_goes(li
 def test_ordinary_sentences_about_passwords_stay(line):
     assert redact(line) == line
 
+@pytest.mark.parametrize("text", [
+    "passwords: a1b2c3d4, x9y8z7w6", "Passwords: a1b2c3d4; x9y8z7w6", "passwords: a1b2c3d4 and x9y8z7w6",
+    "passwords: a1b2c3d4 / x9y8z7w6", "passwords: a1b2c3d4, x9y8z7w6, and q5w6e7r8",
+    "passwords: sunshine, x9y8z7w6 or q5w6e7r8", "passwords: a1b2c3d4, sunny, x9y8z7w6",
+    "passwords a1b2c3d4 and x9y8z7w6", "my passwords are a1b2c3d4 and x9y8z7w6.",
+    "the passwords for the wifi are a1b2c3d4, x9y8z7w6", "password: a1b2c3d4, x9y8z7w6",
+    "password: a1b2c3d4; x9y8z7w6", "password a1b2c3d4 and x9y8z7w6", "password a1b2c3d4, x9y8z7w6 or q5w6e7r8",
+    "my password is a1b2c3d4 or x9y8z7w6", "my password's a1b2c3d4 / x9y8z7w6",
+    "passwords: bank a1b2c3d4, shop x9y8z7w6", "passwords: bank: a1b2c3d4, shop: x9y8z7w6",
+    "passwords: correct horse battery staple a1b2c3d4, x9y8z7w6", "**Passwords:** a1b2c3d4, x9y8z7w6",
+    "**Passwords:** `a1b2c3d4`, `x9y8z7w6`", '"passwords": ["a1b2c3d4", "x9y8z7w6"]',
+    "passwords: [a1b2c3d4, x9y8z7w6]", "passwords=a1b2c3d4, x9y8z7w6", "PINs: 4821, 5930", "PINs 4821 and 5930",
+    "PIN 4821/5930", "PIN: 4821, 5930", "the PIN for my card is 4821 or 5930", "PINs: bank 4821, shop 5930",
+    "door codes: 4821, 5930", "door codes 4821 / 5930", "door code 4821 and 5930", "Codes: 4821, 5930; 6042",
+    "my codes: 4821 and 5930", "backup codes: 1234-5678, 8765-4321", "recovery codes: ab12-cd34 ef56-gh78",
+    "API keys: abc123def456, x9y8z7w6v5", "Passwords:\n- a1b2c3d4\n- x9y8z7w6\n- q5w6e7r8",
+    "Passwords:\n* bank: a1b2c3d4\n* shop x9y8z7w6\n* old one\n* q5w6e7r8",
+    "## Passwords\n\n1. a1b2c3d4\n2. x9y8z7w6", "Passwords:\r\n- a1b2c3d4\r\n- x9y8z7w6\r\n",
+    "Passwords:\na1b2c3d4\nx9y8z7w6", "Password:\n- a1b2c3d4\n- x9y8z7w6",
+    "**Passwords:**\n- `a1b2c3d4`\n\n- `x9y8z7w6`", "Door codes:\n- front 4821\n- back 5930", "PINs:\n- 4821\n- 5930",
+    "Backup codes\n1234-5678\n8765-4321", "passwords a1b2c3d4 and x9y8z7w6 are old",
+    "PIN 4821 and 5930 for the other card", '{"passwords":["a1b2c3d4","x9y8z7w6"]}',
+    '{"passwords":{"bank":"a1b2c3d4","shop":"x9y8z7w6"}}',
+])
+def test_every_password_in_a_list_goes(text):
+    out = redact(text)
+    left = ("a1b2", "x9y8", "q5w6", "4821", "5930", "6042", "1234", "8765", "ab12", "ef56", "abc123", "horse")
+    assert not any(w in out for w in left), out
+    assert redact(out) == out
+
+
+@pytest.mark.parametrize("text", [
+    "passwords: 3 weak, 2 reused", "passwords: 12 strong, 3 weak and 2 reused",
+    "Two passwords are weak, see locker B204", "the passwords are in Bitwarden, room B204",
+    "passwords, tokens and keys", "my passwords and 2 cards", "Promo codes: SAVE2026X, WELCOME15",
+    "Error codes: 4041, 5003", "postal codes 1234, 5678", "codes 4821 and 5930 are products",
+    "the codes: see page 12", "Tokens: 120000 in, 340000 out", "PINs: GPIO21, GPIO22", "Pins: 4, 5 and 6",
+    "Passwords:\n- change them by 2026-12-14\n- never share one\n- 12 characters",
+    "Passwords:\nThey were changed in room B204.\n- B2045", "I changed all of my passwords today\nB2B2025",
+    "Passwords must have:\n- 1 digit\n- 12x3 signs", "passwords are kept 90 days, then changed",
+    "API keys: one each for dev, prod", "door codes: ask Sam, he has 2",
+])
+def test_ordinary_lists_after_such_a_label_stay(text):
+    assert redact(text) == text
+
+
+@pytest.mark.parametrize("text,want", [
+    ("passwords: hunter2, 3 weak ones and hunter3", "passwords: [redacted], 3 weak ones and [redacted]"),
+    ('{"password":"hunter2","id":"a1b2c3","n":5432}', '{"password":[redacted],"id":"a1b2c3","n":5432}'),
+    ("password=hunter2, id=a1b2c3, user=sam81", "password=[redacted], id=a1b2c3, user=sam81"),
+    ("PIN: 4821, 12 May 2026", "PIN: [redacted], 12 May 2026"),
+    ("Password: hunter2, room B204", "Password: [redacted], room B204"),
+    ("door code 4821, flat 1203", "door code [redacted], flat 1203"),
+    ("Passwords:\n- wifi: hunter2\n\nShopping:\n- B2045", "Passwords:\n- wifi: [redacted]\n\nShopping:\n- B2045"),
+    ("Passwords:\n- hunter2\nShopping:\n- B2045", "Passwords:\n- [redacted]\nShopping:\n- B2045"),
+])
+def test_what_follows_a_password_and_is_none_stays(text, want):
+    assert redact(text) == want
+    assert redact(want) == want
+
 
 @pytest.mark.parametrize("table", [
     "| Site | Password |\n|---|---|\n| shop.example | hunter |\n| Bank | hunter2x |",
@@ -690,6 +750,7 @@ def test_a_pgp_private_key_goes_whole(end):
     "password: &1", "sk_te" "st_", "sk_te" "st_a", "-----BEGIN PRIVATE KEY " "BLOCK-----", "-----BEGIN ",
     "password for a ", "password's ", "password: old a ", "password\n", "pin for a ", "password a.a.", "pypi-", "whsec_",
     "\n| a | password |\n|---|---|\n| b | x1y2 |", "\n|-|", "<tr><td>password", "<td>password</td><td>x1y2</td>",
+    "passwords: x1y2, ", "passwords ", "password: x1y2, ", "passwords:\n- x1y2\n", "api keys: ", "codes: 4821/", "x1y2 and ",
 ])
 def test_long_lines_with_markup_stay_fast(piece):
     import time

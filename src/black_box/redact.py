@@ -160,6 +160,25 @@ CHANGED = re.compile(r"(?i)\b(?:chang(?:e|ed|ing)|(?:re)?set|updated?)\b[^\n]{0,
 # A label alone on its line, with the password on the next
 ABOVE = re.compile(rf"(?im)^([ \t>#*_`~-]{{0,12}}(?:[\w'’.-]{{1,30}}[ \t]{{1,20}}){{0,4}}(?:{LABEL}|otp|api[ _]key){MARKUP}[ \t]{{0,20}}:?"
                    rf"{MARKUP}[ \t]{{0,20}}\n(?:[ \t]{{0,20}}\n)?[ \t>]{{0,12}}(?:[-*•][ \t]{{1,20}})?)(\S{{1,200}})(?=[ \t]{{0,20}}$)")
+# "password: pw:[redacted]": the second label has had its turn
+HAD_ITS_TURN = re.compile(rf"[^\s=:]*[A-Za-z]{MARKUP}[:=]{MARKUP}[\"']?{re.escape(MARK)}|https?://\S*={re.escape(MARK)}")
+# Labels that several secrets can follow. In the first group those that say so themselves ("passwords", "door codes")
+LISTED = re.compile(rf"(?i){START}(?:((?P<passwords>{PASSWORDS}s)|(?P<pins>pins|pin\s?codes|otps)"
+                    rf"|(?P<codes>{CODES}s|(?:access|safe|building)\s?codes)"
+                    r"|(?P<spare>(?:backup|recovery|security|2fa)\s?codes)|(?P<keys>(?:api|access|secret)[ _]?keys)"
+                    rf"|(?P<bare>codes))|(?P<password>{PASSWORDS})|(?P<pin>pin(?:\s?code)?|otp)|(?P<code>{CODES})"
+                    r"|(?P<key>api[ _]?key|token))(?:\b|(?=_+\W))")
+LIST_IS = r"[ \t]+(?:are|were|is)\b"
+LIST_BEGINS = re.compile(rf"[\"']?{MARKUP}(?:{BETWEEN}(?={MARKUP}(?:{LIST_IS}|[ \t]{{0,20}}[:=])))?{MARKUP}"
+                         rf"(?:{LIST_IS})?[ \t]{{0,20}}(:|=)?{MARKUP}[ \t]{{0,20}}[\[({{]?")
+LIST_BELOW = re.compile(rf"{MARKUP}[ \t]{{0,20}}(:)?{MARKUP}[ \t]{{0,20}}\r?\n(?:[ \t]{{0,20}}\r?\n)?")
+LIST_LINE = re.compile(r"[ \t>]{0,20}([-*•+][ \t]+|\d{1,3}[.)][ \t]+)?([^\n]*)"
+                       r"(?:\n(?:[ \t]{0,20}\r?\n(?=[ \t>]{0,20}(?:[-*•+]|\d{1,3}[.)])[ \t]))?|$)")
+BETWEEN_TWO = r"(?:[ \t]*[,;][ \t]+|[ \t]+[/&+][ \t]+|[ \t]*[,;/&+](?=[\"'\d])|(?:(?<=[ \t])|[ \t]+)(?:and|or)[ \t]+)+"
+NEXT_ITEM = re.compile(rf"(?i)[\"'`*]{{0,3}}{BETWEEN_TWO}")
+LIST_FIELD = re.compile(r"[\"'({]*[^\W\d_]{1,30}[\"']?[:=](?=[^\s:=/])")  # "bank:" before a value, "id": in JSON
+AFTER_ITEM = {"are", "were", "is", "was", "for", "both", "work", "works", "worked", "at", "on", "in", "with"}
+ITEM_ENDS = re.compile(rf"(?i)(?=[\s,;/&+.!?\])}}]|$)(?:{BETWEEN_TWO}|[.!?](?=\s|$)|[\])}}\n]|$)")
 # What has a digit or a sign in it and is no password: dates and times, amounts, "24hrs", files, addresses, WPA2
 ORDINARY = re.compile(r"""(?ix) \d{1,4}(?:[-/.,:]\d{1,4}){1,3}(?:[ap]m)? | [€£$]?\d{1,3}(?:[.,]\d+)*[€%+]? | [€£$]\d[\d.,]* | \#\d+
     | \d{1,4}(?:st|nd|rd|th|x|h|hrs?|hours?|m|mins?|minutes?|s|secs?|ms|k|km|kg|g|mb|gb|tb|am|pm|days?|weeks?|months?|years?|px|eur|usd|gbp)
@@ -371,7 +390,7 @@ def _values(text: str, names: re.Pattern, values: re.Pattern, flags: bool = Fals
         inner = _wrapped_end(text, start)
         plain = _plain(text, start, inner, bare).strip("\"'*_`~").lower()
         phrase = sep == ":" and spaced and bare[:1] not in "\"'"
-        if bare.lstrip("*_`~").startswith(MARK) or plain in SHELL_VALUES or (
+        if bare.lstrip("*_`~").startswith(MARK) or HAD_ITS_TURN.match(text, start) or plain in SHELL_VALUES or (
                 _ordinary(text, start, inner, plain) if phrase else plain in NOT_VALUES):
             continue
         if short and COUNT.match(text, start) or name.lower().endswith("passwords") and _about_several(text, start, phrase):
@@ -442,6 +461,102 @@ def _spoken(text: str) -> str:
         if found and end > start:
             out += [text[pos:start], MARK]
             pos = at = _cut_markup(text, start, start, end)
+    out.append(text[pos:])
+    return "".join(out)
+
+
+def _listed(kind: str, word: str) -> bool:
+    """Whether a word in a list is one of the secrets its label names."""
+    word = word.strip(".,;:!?\"'“”‘’*_`~()[]{}")
+    if kind in ("pin", "bare"):
+        return re.fullmatch(r"\d{4,8}", word) is not None
+    if kind == "spare" and re.fullmatch(r"\d{3,8}(?:-\d{3,8})*", word):
+        return True
+    return _odd(word) and (kind != "key" or KEY_LIKE.fullmatch(word) is not None)
+
+
+def _in_item(kind: str, text: str, start: int, end: int, several: bool) -> list[tuple[int, int]] | None:
+    """What goes from one item of a list: the secret, with a name before it too ("bank 4821"). Nothing from one that is
+    something else, and None when that ends the list."""
+    found = [(m.start(), m.end()) for m in re.finditer(r"\S+", re.sub(r"\([^()]*\)\s*$", "", text[start:end]))]
+    said = [text[start + a:start + b] for a, b in found]
+    if any(MARK in w for w in said):
+        return []
+    if len(said) > 1 and said[1].lower() in AFTER_ITEM and _listed(kind, said[0]):
+        said = said[:1]  # "hunter2 and hunter3 are old"
+    if len(said) > (6 if several else 1) or not several and any(map(LIST_FIELD.match, said)):
+        return None  # {"password":"x","id":"a1"}: what follows is another field
+    odd = [n for n, w in enumerate(said) if _listed(kind, w)]
+    if len(said) > 1:
+        plain = {w.strip(".,;:!?\"'()").lower() for w in said}
+        if not SENTENCE.isdisjoint(plain) or not odd or odd[-1] != len(said) - 1:
+            return []
+    spans = []
+    for n in odd:
+        a, b = (start + x for x in found[n])
+        if (field := LIST_FIELD.match(text, a, b)) is not None:
+            a = field.end()
+            if not _listed(kind, text[a:b]):
+                continue
+        while a < b - 1 and text[a] in "\"'`*(":
+            a += 1
+        while b > a + 1 and text[b - 1] in "\"'`*.,;:?)}":
+            b -= 1
+        spans.append((a, b))
+    if kind == "password" and len(spans) == 1 and len(said) > 1 and not said[-2].endswith((":", "=", "-", "–")):
+        spans = [(start + found[0][0], spans[0][1])]  # it may be one of several words
+    return spans
+
+
+def _lists(text: str) -> str:
+    """Several secrets after one label: "passwords: hunter2, hunter3 and hunter4", or one on each line under it."""
+    out, pos, at = [], 0, 0
+    while (m := LISTED.search(text, at)) is not None:
+        at, several = m.end(), m.group(1) is not None
+        kind = next(k for k, v in m.groupdict().items() if v is not None)
+        line = text[max(text.rfind("\n", max(0, m.start() - 200), m.start()) + 1, m.start() - 200):m.start()]
+        if kind == "bare" and line.strip(" \t>#*_-").lower() not in ("", "the", "my", "our"):
+            continue  # promo codes, error codes
+        kind = kind.removesuffix("s") if kind != "passwords" else "password"
+        spans: list[tuple[int, int]] = []
+        below = LIST_BELOW.match(text, at)
+        if below:
+            if not below.group(1) and len(line.split()) > 4:
+                continue
+            at, bullets = below.end(), False
+            while at < len(text) and (row := LIST_LINE.match(text, at)) is not None:
+                bullet, end = row.group(1), row.start(2) + len(row.group(2).rstrip())
+                if end - row.start(2) > 300 or not bullet and (
+                        bullets or not several or len(row.group(2).split()) != 1 or text[end - 1] == ":"):
+                    break
+                bullets = bullet is not None
+                spans += _in_item(kind, text, row.start(2), end, True) or []
+                at = row.end()
+        else:
+            if several:
+                begins = LIST_BEGINS.match(text, at)
+                if kind == "bare" and not begins.group(1):
+                    continue
+                at, first, sure = begins.end(), True, begins.group(1) is not None
+            else:
+                done = text.find(MARK, at, at + 120)
+                if done < 0 or any(ch in "\n,;" for ch in text[at:done]):
+                    continue
+                at, first, sure = done + len(MARK), False, True
+            while True:
+                if not first:
+                    if (step := NEXT_ITEM.match(text, at)) is None:
+                        break
+                    at = step.end()
+                stop = ITEM_ENDS.search(text, at, at + 300)
+                got = _in_item(kind, text, at, stop.start(), several)
+                if got is None or not got and not several or first and not sure and (not got or got[0][0] - at > 3):
+                    break
+                spans += got
+                at, first = stop.start(), False
+        for start, end in spans:
+            out += [text[pos:start], MARK]
+            pos = end
     out.append(text[pos:])
     return "".join(out)
 
@@ -765,12 +880,12 @@ def redact(text: str) -> str:
     text = FISH_SET.sub(lambda m: f"{m.group(1)}{m.group(2)}{m.group(3)}{MARK}"
                         if secret_name(m.group(2)) and not m.group(4).startswith(MARK) else m.group(0), text)
     text = ROW.sub(_row, _html_tables(_columns(text)))
-    text = _values(text, NAME_SEP, VALUE)
+    text = _values(_lists(text), NAME_SEP, VALUE)
     text = _values(text, FLAG_SEP, FLAG_VALUE, flags=True)
     text = SEED.sub(_seed, text)
     text = _spoken(_prose(text))
     text = PIN.sub(lambda m: f"{m.group(1)}{MARK}", text)
-    text = ABOVE.sub(_above, text)
+    text = _lists(ABOVE.sub(_above, text))
     text = BASE64.sub(MARK, text)
     text = SLASHED_KEY.sub(lambda m: m.group(0) if _wordy(m.group(0)) else MARK, text)
     text = RANDOM.sub(_random, text)

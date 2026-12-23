@@ -241,7 +241,8 @@ known key formats, `key=value` pairs with secret-looking names, and URL credenti
 name or a value (`**Password:** x`, `| Password | x |`) make no difference, and stay. In a sentence
 ("my password's x"), and on the line under a label, only a word that looks like a password goes: it has a digit or a sign in it and is no
 date, amount or file. Under a table's heading "Password" a cell goes unless it is about the password ("in the safe"), under "PIN"
-only four to eight digits, and under "Token" or "API key" only what looks like a key. Its tests are the most important ones in the repo.
+only four to eight digits, and under "Token" or "API key" only what looks like a key. In a list after one label ("passwords: x, y and
+z", or a line each under it) every item that looks like a password goes. Its tests are the most important ones in the repo.
 
 ### Reading the whole drive
 
