@@ -257,13 +257,13 @@ def _last_paid(entries: list[dict], name: str, people: list, today: date) -> str
 
 # changing
 
-def _before(state: dict, names: list[str], people: list, now: datetime) -> None:
-    """Keeps how things stood with these people, for undo."""
+def _before(state: dict, names: list[str], people: list, now: datetime, email: str = "") -> None:
+    """Keeps how things stood with these people, for undo. email: the one that makes the change, when the owner doesn't."""
     batch = uuid.uuid4().hex[:6]
     for name in names:
         key = _slug(name, people)
         state["undo"].append({"batch": batch, "who": name, "at": now.isoformat(timespec="seconds"),
-                              "entries": [dict(e) for e in state["entries"] if _slug(e["who"], people) == key]})
+                              **({"mail": email} if email else {}), "entries": [dict(e) for e in state["entries"] if _slug(e["who"], people) == key]})
 
 
 def _close(store: Store, state: dict, people: list, today: date) -> None:
@@ -528,8 +528,33 @@ def _let_go(state: dict, mine: list[dict]) -> None:
                 break
 
 
+def _by_email(state: dict, step: dict) -> str:
+    """The email that made this change, or "" when the owner did."""
+    return step.get("mail") or next((e["mail"] for e in state["entries"] if e.get("mail") and e.get("at") == step["at"]
+                                     and e["who"] == step["who"]), "")  # one from before the step said so
+
+
+def _paid_since(store: Store, state: dict, step: dict, people: list, today: date) -> list[dict]:
+    """Puts back what emails settled with this person after a step that was just taken back, there and in the later steps:
+    those payments were made all the same."""
+    key = _slug(step["who"], people)
+    mine = [e for e in state["entries"] if _slug(e["who"], people) == key]
+    others = [e for e in state["entries"] if _slug(e["who"], people) != key]
+    state["entries"], kept = others + step["entries"], []
+    for later in state["undo"][state["undo"].index(step) + 1:]:
+        email = _by_email({"entries": mine}, later) if _slug(later["who"], people) == key else ""
+        if not email:
+            continue
+        later["entries"] = [dict(e) for e in state["entries"] if _slug(e["who"], people) == key]
+        for e in [e for e in mine if e.get("mail") == email]:
+            state["entries"].append({**e, "done": ""})
+            kept.append(e)
+        _close(store, state, people, today)
+    return kept
+
+
 def undo(store: Store, who: str = "", now: datetime | None = None) -> str:
-    """Takes back the last change, or the last one with this person."""
+    """Takes back the owner's last change, or the last one with this person, which may be a payment an email told of."""
     now = now or datetime.now()
     today = _today(store, now)
     with store.locked():
@@ -538,16 +563,21 @@ def undo(store: Store, who: str = "", now: datetime | None = None) -> str:
             key = _slug(_named(who, known, state["entries"]), known)
             back = [u for u in state["undo"] if _slug(u["who"], known) == key][-1:]
         else:
-            back = [u for u in state["undo"] if u["batch"] == state["undo"][-1]["batch"]]
+            own = [u for u in state["undo"] if not _by_email(state, u)]
+            back = [u for u in own if u["batch"] == own[-1]["batch"]]
+            if not own and state["undo"]:
+                raise FilingError(f"the last change came from an email about {state['undo'][-1]['who']}, not from the owner: to "
+                                  "take that back, say who it is with")
         if not back:
             raise FilingError("there is nothing to undo")
         lines = []
         for u in back:
-            key = _slug(u["who"], known)
-            state["entries"] = [e for e in state["entries"] if _slug(e["who"], known) != key] + u["entries"]
+            kept = _paid_since(store, state, u, known, today)
             state["undo"].remove(u)
-            mine = _open(u["entries"])
+            mine = _groups(state["entries"], known).get(_slug(u["who"], known), [])
             lines.append(_standing(u["who"], mine, today) if mine else f"Nothing is open between you and {u['who']}.")
+            lines += [f"That counts the {money(e['cents'], e['currency'])} {u['who'] if e['cents'] < 0 else 'you'} paid on "
+                      f"{_on(e['day'], today)}, by an email from {e['mail_from']}." for e in kept]
         _keep(store, state, "Took back a change in what is owed")
     return "Undone. " + " ".join(lines)
 
@@ -720,7 +750,7 @@ def check(store: Store, now: datetime) -> list[str]:
                 state["used"].append(r["id"])
                 same = True
                 continue
-            _before(state, [name], known, now)
+            _before(state, [name], known, now, r["id"])
             day = date.fromisoformat(str(r["time"])[:10])
             # money sent to settle a share is no spending of its own when that share's receipt is filed
             file = next((str(row.get("file") or "") for row in _filed_mail(store) if row.get("key") == r.get("msgid")), "") \

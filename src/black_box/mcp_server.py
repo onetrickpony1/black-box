@@ -929,7 +929,8 @@ def build(root: Path) -> FastMCP:
                  undo: bool = False) -> str:
         """Put a debt right: "it was 15, not 12", "that one was for lunch", "she doesn't owe me for the bread" (drop=true),
         "never mind, my treat" (drop=true, item "everything"). item: a few words of the one meant, or its amount; empty
-        when there is one. undo=true takes back the last thing noted about money with them ("no, she didn't pay")."""
+        when there is one. undo=true takes back the last thing they noted about money ("undo that"),
+        or with person the last thing with them, also a payment read from an email ("no, she didn't pay")."""
         from . import owed
 
         return owed.undo(store, person) if undo else owed.change(store, person, item, amount, what, drop)

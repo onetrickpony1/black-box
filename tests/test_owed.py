@@ -177,6 +177,42 @@ def test_putting_right_and_undoing(store):
                                          "(5 Jan). Nothing is open between you and Sam.")
 
 
+def settled_by_email(store, old=False):
+    """Nina owes 20, and an email settles it just after the owner noted something else."""
+    pays(store, "Nina sent you €20.00", at=NOW + timedelta(minutes=1))
+    assert owed.check(store, NOW + timedelta(minutes=2)) == ["settled with Nina"]
+    if old:  # as it was kept before a step said that an email made it
+        path = store.root / owed.FILE
+        state = json.loads(path.read_text())
+        for step in state["undo"]:
+            step.pop("mail", None)
+        path.write_text(json.dumps(state))
+
+
+@pytest.mark.parametrize("old", [False, True])
+def test_undo_that_takes_back_the_owners_own_change_and_not_an_emails(store, old):
+    owed.add(store, ["Nina"], 20, what="cinema", now=NOW - timedelta(days=1))
+    owed.add(store, ["Luke"], 35, what="dinner", now=NOW)
+    settled_by_email(store, old)
+    assert owed.undo(store, now=NOW) == "Undone. Nothing is open between you and Luke."
+    assert owed.standing(store, "Nina", NOW).startswith("Nothing is open")
+    assert owed.undo(store, now=NOW) == ("Undone. You owe Nina EUR 20.00 (5 Jan). That counts the EUR 20.00 Nina paid on 5 Jan, "
+                                         "by an email from PayPal.")  # the cinema itself: her money came all the same
+    with pytest.raises(FilingError, match="an email about Nina"):
+        owed.undo(store, now=NOW)
+    assert owed.undo(store, "Nina", NOW) == "Undone. Nothing is open between you and Nina."
+
+
+@pytest.mark.parametrize("old", [False, True])
+def test_undoing_an_earlier_change_with_someone_keeps_what_an_email_settled_since(store, old):
+    owed.add(store, ["Nina"], 20, what="cinema", now=NOW - timedelta(days=1))
+    owed.add(store, ["Nina"], 35, what="dinner", now=NOW)
+    settled_by_email(store, old)
+    assert owed.undo(store, now=NOW) == ("Undone. Nothing is open between you and Nina. That counts the EUR 20.00 Nina paid on "
+                                         "5 Jan, by an email from PayPal.")
+    assert owed.undo(store, "Nina", NOW) == "Undone. Nina owes you EUR 20.00 for cinema (4 Jan)."  # and no dinner
+
+
 def test_letting_go_of_the_rest_leaves_the_sums_right(store):
     nina(store)
     owed.paid(store, "Nina", 10, now=NOW)
