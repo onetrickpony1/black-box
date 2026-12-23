@@ -589,6 +589,10 @@ and, for a delivery errand, the parcels black-box knows from the mail. The model
 - *An approval* comes only from `ask_owner` with kind approve or choose and an answer that is a plain yes or names one
   of the choices, and nothing else. "Yes but 8pm", "yes?", "you sure" and "yes 👎" are passed on as what the owner said and
   allow nothing: beside ordinary punctuation and friendly symbols (`HARMLESS` in session.py), only a symbol from the
+  choice's own text may be in it. It lets three final clicks through within 20 minutes, for this errand only.
+- *An approval ends* as soon as the errand asks the owner anything else, whatever the answer, when it reads a message from
+  them, and when it types something or opens a page. A yes that comes together with a message allows nothing. The errand
+  is told so each time, and it is saved at once, so a restarted session doesn't bring it back.
   choice's own text may be in it. It lets three final clicks through within 20 minutes, for this errand only. Even then, a final click whose form still has an
   opt-in or upsell ticked is refused until it is unticked (or the model says the owner asked for it).
 - *Never typed:* anything that passes the Luhn check as a card number, anywhere; nothing at all into a password
@@ -654,7 +658,8 @@ one, else the newest; only really different ones are asked about.
 **Talking to it.** Anything the owner says about a running errand ("make it 8pm instead", "yes, enter my number and
 carry on") goes to it with `tell_errand`, which adds a line to `messages.jsonl` in its folder (or answers the open
 question, if there is one). The tools server adds unread lines to the end of its next tool reply, and `finish` won't
-end the errand over an unread one. A message is never a yes to a final step: that still goes through `ask_owner`.
+end the errand over an unread one. A message is never a yes to a final step: that still goes through `ask_owner`. It
+ends a yes given before it.
 After an errand ends, `follow_up_errand` starts a new one that is told what the last did (its request, outcome,
 summary and last 40 steps) and opens its browser on the page where the last stopped; a dry run stays one unless the
 chat says otherwise.

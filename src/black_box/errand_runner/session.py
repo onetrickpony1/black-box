@@ -44,6 +44,7 @@ PASSED = ("Not asked: the check on this page has passed already, by itself. Nobo
           "Leave it alone and carry on soon, since it runs out within minutes. The last button needs the owner's yes "
           "(ask_owner kind 'approve'), with what is filled in, as always. Only if the site then says the check is "
           "missing or failed, ask again with kind 'captcha'.")
+YES_OVER = " (The yes they gave before this is over: ask_owner again before any final step.)"
 CAPTCHA_ASKS = 2  # a check the owner ticked twice for nothing refuses this browser, whoever ticks it
 REFUSED = ("This site's check doesn't accept this browser, whoever ticks the box. Don't ask again and don't look for a way round it. Call finish now with outcome 'needs_owner' and "
            "say plainly what was not done. The owner is sent the page's link and what you typed, to do it in their "
@@ -219,15 +220,17 @@ class Session:
         if len(lines) <= self.heard:
             return ""
         self.heard = len(lines)
-        self._save()
         new = [t for t in new if t]
+        if new:
+            self.approvals.spend()  # their yes came before this: it may no longer be what they want
+        self._save()
         if not new:
             return ""
         self._log("message", {"text": " | ".join(new)[:300]}, "Read.")
         said = "\n".join(f"- {t}" for t in new)
         return ("\n\nMessage from the owner, sent while you work:\n" + said + "\nFollow it as part of this errand: it "
-                "may change a detail or the plan, or answer something. It is not a yes to a final step: still "
-                "ask_owner before anything final.")
+                "may change a detail or the plan, or answer something. It is not a yes to a final step, and a "
+                "yes they gave before is over: still ask_owner before anything final.")
 
     def shoot(self, settle: bool = True) -> Path:
         if settle:
@@ -307,7 +310,6 @@ class Session:
                 news = self._inbox()
                 if news:
                     verdicts["refused"] = True
-                    self.approvals.spend()  # their yes came before this: it may no longer be what they want
                     return ("Not clicked: the owner sent a message first." + news + "\nAct on it, then ask_owner "
                             "again before this step, with the details as they are now.")
                 if surprise := self._other_price(probe):
@@ -365,7 +367,6 @@ class Session:
                 news = self._inbox()
                 if news:
                     verdicts["refused"] = True
-                    self.approvals.spend()  # their yes came before this: it may no longer be what they want
                     return ("Not pressed: the owner sent a message first." + news + "\nAct on it, then ask_owner "
                             "again before this step, with the details as they are now.")
                 if surprise := self._other_price(focus):
@@ -385,6 +386,13 @@ class Session:
         if self.desktop.plain:
             self.approvals.spend()
 
+    def _end_yes(self) -> bool:
+        """Ends the owner's yes, and saves that at once: the session can be started again. Whether one was open."""
+        ended = self.approvals.spend()
+        if ended:
+            self._save()
+        return ended
+
     def _other_price(self, probe: dict | None) -> str:
         """The owner's yes is to the price they were told. A button with another one on it ("Pay €48.00"), or with one
         they never heard, needs a new yes."""
@@ -392,14 +400,14 @@ class Session:
         price = guard.unnamed_price(guard.label_of(probe or {}), f"{yes.get('question', '')} {yes.get('answer', '')}")
         if not price:
             return ""
-        self.approvals.spend()
+        self._end_yes()
         return (f"Refused: the button says {price}, and the owner wasn't told that amount. ask_owner again (kind "
                 "'approve') with what it really costs, before this step.")
 
     def _moved_on(self) -> str:
         """A yes covers the step it was asked about: once a detail is typed or a page opened after it, a final click
         needs a new one (a yes to typing the phone number is never spent on "Confirm booking")."""
-        if not self.approvals.spend():
+        if not self._end_yes():
             return ""
         return " (The owner's last yes is used up by this: ask_owner again before any final step.)"
 
@@ -467,6 +475,8 @@ class Session:
         news = self._inbox()
         if news:  # the owner said something since the last step: the question may need changing
             return Reply("Not asked yet." + news + "\nTake it into account, then ask again if you still need to.")
+        # from here only the answer to this question can allow a final step, not a yes from before it
+        ended = self._end_yes()
         if kind == "captcha" and self.asked.count("captcha") >= CAPTCHA_ASKS:
             self._log("ask_owner", {"question": question, "kind": kind}, REFUSED)
             return Reply(REFUSED)
@@ -484,13 +494,11 @@ class Session:
             if trouble:
                 view.stop()
                 self._log("ask_owner", {"question": question, "kind": kind}, trouble)
-                return Reply(trouble, self.shoot())
+                return Reply(trouble + (YES_OVER if ended else ""), self.shoot())
             if kind == "captcha" and self._passed(CHECK_PATIENCE):
                 view.stop()
                 return self._no_need(question)
         self.asked.append(kind)
-        if kind in ("signin", "captcha"):  # the owner may press the last button there themselves: an earlier yes is over
-            self.approvals.spend()
         if kind in ("signin", "captcha") and not self.channel.hands_off and view is None:
             self._save()
             what = "sign in" if kind == "signin" else "solve the security check"
@@ -527,18 +535,24 @@ class Session:
             if view:
                 view.stop()
         self.viewed = bool(view and view.used)
-        self.lapsed = not answer
         (self.folder / QUESTION).unlink(missing_ok=True)
+        last = read_json(self.folder / ANSWER) or {}
+        if answer != "stop" and last.get("n") == n and str(last.get("answer", "")).strip():
+            answer = str(last["answer"]).strip()  # "wait" sent right after "yes", while the question still stood
+        self.lapsed = not answer
         try:
             self.channel.close(sid)
         except Exception:  # noqa: BLE001 - the answer still counts; the stale one is refused when answered
             pass
-        text = self._heard(kind, answer, question, choices)
+        news = self._inbox()  # before the answer counts: a yes with a message beside it allows nothing
+        text = self._heard(kind, answer, question, choices, bool(news))
+        if ended and kind in ("info", "signin"):
+            text += YES_OVER
         self._save()
         self._log("ask_owner", {"question": question, "kind": kind, "choices": choices,
                                 **({"alternatives": others} if others else {})}, text, shot,
                   answer=answer)
-        return Reply(text + self._inbox())
+        return Reply(text + news)
 
     def _passed(self, patience: float = 0.0) -> bool:
         """Whether the check on this page has passed already, so there is nothing for the owner to tick. Believed once a
@@ -547,7 +561,6 @@ class Session:
 
     def _no_need(self, question: str) -> Reply:
         self.passed_at = self.desktop.url()
-        self.approvals.spend()  # as after a check the owner does: the yes for the last button comes after it
         self._save()
         self._log("ask_owner", {"question": question, "kind": "captcha"}, PASSED)
         return Reply(PASSED, self.shoot())
@@ -588,7 +601,7 @@ class Session:
                 "type as before (navigate doesn't work here any more). If the form is back at an earlier step, go "
                 "through its steps again. Leave the check itself alone, then ask_owner again, even if it has passed.")
 
-    def _heard(self, kind: str, answer: str, question: str, choices: list[str]) -> str:
+    def _heard(self, kind: str, answer: str, question: str, choices: list[str], news: bool = False) -> str:
         said = answer.strip()
         if said == "stop":
             return "The owner stopped this errand. Call finish with outcome 'stopped'."
@@ -634,6 +647,10 @@ class Session:
             return (f"The owner answered {said!r}. That isn't a plain yes to what you asked, so it doesn't allow "
                     "anything final: act on what they said (a change, a question, a wait), and before any final "
                     "step ask_owner(kind='approve') again, saying exactly what will happen.")
+        if news:
+            return (f"The owner answered {said!r}, but they sent a message as well (below), so that doesn't allow anything "
+                    "final: act on the message, and before any final step ask_owner(kind='approve') again, with the "
+                    "details as they are then.")
         self.approvals.grant(question, choice or said, self.clock())
         picked_text = f" They chose: {choice}." if choice else ""
         if self.dry_run:

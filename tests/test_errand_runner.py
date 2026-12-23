@@ -1323,6 +1323,90 @@ def test_a_choice_with_a_doubt_beside_it_isnt_picked(said, choice):
     assert picked(said, MENUS) == choice
 
 
+@pytest.mark.parametrize("said", ["no", "wait", "make it 9pm", "yes?", ""])
+def test_only_the_answer_to_the_last_question_counts(store, said):
+    folder = errand(store, **({} if said else {"answer_wait": 0.1}))
+    s, d = session(folder, {(1, 1): CONFIRM})
+    s.approvals.grant("Shall I go on with 20:00 for four?", "yes", s.clock())
+    if said:
+        answer_when_asked(folder, said)
+    s.ask_owner("Shall I confirm the booking?", "approve")
+    again, _ = session(folder, {(1, 1): CONFIRM})  # started again: the yes is over there too
+    for one in (s, again):
+        assert "Ask the owner first" in one.click(1, 1, "Confirm booking", commits=True).text and one.desktop.done == []
+    answer_when_asked(folder, "yes")
+    s.ask_owner("Shall I confirm the booking for 20:00?", "approve")
+    s.click(1, 1, "Confirm booking", commits=True)
+    assert d.done == [("click", 1, 1)]
+
+
+def test_a_question_for_a_fact_ends_the_yes_and_says_so(store):
+    folder = errand(store)
+    s, d = session(folder, {(1, 1): CONFIRM})
+    s.approvals.grant("Book it?", "yes", s.clock())
+    answer_when_asked(folder, "hold off, I'm asking the others")
+    assert "is over: ask_owner again" in s.ask_owner("Which name should it be under?", "info").text
+    assert "Refused" in s.click(1, 1, "Confirm booking", commits=True).text and d.done == []
+
+
+def test_a_yes_is_over_on_disk_before_the_question_goes_out(store):
+    folder = errand(store)
+    s, _ = session(folder, {(1, 1): CONFIRM})
+    s.approvals.grant("Book it?", "yes", s.clock())
+    s._save()
+    s.channel.ask = lambda *a, **kw: (_ for _ in ()).throw(OSError("no room"))
+    with pytest.raises(OSError):
+        s.ask_owner("Shall I confirm the booking?", "approve")
+    again, d = session(folder, {(1, 1): CONFIRM})
+    assert "Refused" in again.click(1, 1, "Confirm booking", commits=True).text and d.done == []
+
+
+@pytest.mark.parametrize("step", [lambda s: s.scroll(), lambda s: s.wait(1), lambda s: s.screenshot(),
+                                  lambda s: s.report("Nearly there.", screenshot=False)])
+def test_a_message_read_at_any_step_ends_the_yes(store, step):
+    folder = errand(store)
+    s, d = session(folder, {(1, 1): CONFIRM})
+    answer_when_asked(folder, "yes")
+    s.ask_owner("Table for 4 at 19:00. Book it?", "approve")
+    (folder / "messages.jsonl").write_text(json.dumps({"text": "wait, don't book it yet"}) + "\n")
+    told = step(s).text
+    assert "don't book it yet" in told and "a yes they gave before is over" in told
+    again, other = session(folder, {(1, 1): CONFIRM})
+    assert "Refused" in s.click(1, 1, "Confirm booking", commits=True).text
+    assert "Refused" in again.click(1, 1, "Confirm booking", commits=True).text
+    assert ("click", 1, 1) not in d.done + other.done
+
+
+@pytest.mark.parametrize("kind, choices, said", [("approve", None, "yes"), ("choose", ["19:00", "21:30"], "19:00")])
+def test_a_yes_that_comes_with_a_message_allows_nothing(store, kind, choices, said):
+    folder = errand(store)
+    s, d = session(folder, {(1, 1): CONFIRM})
+    ask = s.channel.ask
+
+    def asked(*args, **kw):
+        (folder / "messages.jsonl").write_text(json.dumps({"text": "hang on, make it five of us"}) + "\n")
+        return ask(*args, **kw)
+    s.channel.ask = asked
+    answer_when_asked(folder, said)
+    told = s.ask_owner("Table for 4 at 19:00. Book it?", kind, choices).text
+    assert "make it five of us" in told and "doesn't allow anything final" in told and "you may now click" not in told
+    assert "Refused" in s.click(1, 1, "Confirm booking", commits=True).text and d.done == []
+
+
+def test_the_last_word_counts_when_wait_follows_the_yes_at_once(store, monkeypatch):
+    from black_box.errand_runner import session as module
+
+    folder = errand(store)
+    s, d = session(folder, {(1, 1): CONFIRM})
+
+    def yes_then_wait(folder, n, *args, **kw):
+        chat.write_json(folder / ANSWER, {"n": n, "answer": "wait"})  # as tell_errand does while the question stands
+        return "yes"
+    monkeypatch.setattr(module, "wait_answer", yes_then_wait)
+    assert "answered 'wait'" in s.ask_owner("Table for 4 at 19:00. Book it?", "approve").text
+    assert "Refused" in s.click(1, 1, "Confirm booking", commits=True).text and d.done == []
+
+
 def test_a_yes_to_an_earlier_step_is_not_spent_on_the_final_click(store):
     folder = errand(store)
     s, d = session(folder, {(1, 1): CONFIRM}, focus=field("phone", label="Phone"))

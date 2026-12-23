@@ -281,8 +281,8 @@ class Approvals:
         return None
 
     def spend(self) -> bool:
-        """Ends every yes still open: the errand has moved on (typed a detail, opened a page), so a yes given
-        before that was for an earlier step and doesn't cover a final click now. Whether any was open."""
+        """Ends every yes still open: the errand has moved on (typed a detail, opened a page) or asked something new, or
+        the owner sent a message, so a yes given before that doesn't cover a final click now. Whether any was open."""
         open_ = [i for i in self.items if i["uses"] < self.USES]
         for item in open_:
             item["uses"] = self.USES

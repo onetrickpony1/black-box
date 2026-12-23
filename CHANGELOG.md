@@ -441,6 +441,8 @@
   a "Next" button whose form goes to a final step.
 - "You sure?", "yes?" and "yes 👎" no longer count as your yes to an errand's last step, and "the 21:30?" no longer picks
   21:30: the errand is told what you said. "Yes!", "ok 👍" and "yes please 🙂" still do.
+- A yes to an errand is over as soon as it asks you something else or you send it a message. Before, it could still press
+  the last button after a "no" or a "wait".
 - In the live view, a word the phone corrects is no longer lost, and the link open in two places no longer jumps
   between them: the newest one has it.
 - What you type into a form is no longer remembered by the errand browser, and an errand that is stopped from outside
