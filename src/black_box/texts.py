@@ -263,10 +263,14 @@ def contacts() -> list[dict]:
     return out
 
 
+def plain(text: str) -> str:
+    """In small letters without accents, whichever way they were written: "Zoe" is Zoë, "Gorg" is Ġorġ."""
+    bare = unicodedata.normalize("NFKD", text).casefold().translate({ord(a): b for a, b in zip("ħłøđı", "hlodi")})
+    return "".join(c for c in bare if not unicodedata.combining(c))
+
+
 def _words(text: str) -> list[str]:
-    """In small letters without accents: "Zoe" is Zoë, "Gorg" is Ġorġ."""
-    bare = unicodedata.normalize("NFKD", text.casefold()).translate({ord(a): b for a, b in zip("ħłøđı", "hlodi")})
-    return re.findall(r"\w+", "".join(c for c in bare if not unicodedata.combining(c)))
+    return re.findall(r"\w+", plain(text))
 
 
 def find(name: str, people: list[dict] | None = None) -> dict:

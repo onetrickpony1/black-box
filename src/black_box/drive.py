@@ -32,6 +32,7 @@ from . import embed
 from .config import config_dir
 from .index import open_cache, ways
 from .redact import redact
+from .texts import plain
 
 DB_NAME = ".drive.db"
 MAX_BYTES = 20 * 1024 * 1024
@@ -81,6 +82,7 @@ class Drive:
         self._matrix = None
         self._matrix_key = None
         self.db = open_cache(self.root / DB_NAME, SCHEMA)
+        self.db.create_function("plain", 1, plain, deterministic=True)  # SQLite's own lower() knows only A to Z
         if embedder is not None and self._meta("model") != embedder.model_name:
             self.db.execute("DELETE FROM vectors")  # another model's vectors can't be compared: embed again
             self._meta("model", embedder.model_name)
@@ -375,13 +377,12 @@ class Drive:
         return list(best.items())
 
     def find(self, name: str, limit: int = 30) -> list[dict[str, object]]:
-        """Files whose path contains every word of `name`, newest first."""
-        words = re.findall(r"\w+", name.casefold())
+        """Files whose path contains every word of `name`, newest first. Capitals and accents don't matter."""
+        words = re.findall(r"\w+", plain(name))
         if not words:
             return []
-        sql = "SELECT path, size, mtime FROM files WHERE " + " AND ".join("lower(path) LIKE ? ESCAPE '\\'"
-                                                                          for _ in words)
-        rows = self.db.execute(sql + " ORDER BY mtime DESC LIMIT ?", [f"%{_like(w)}%" for w in words] + [limit])
+        rows = self.db.execute("SELECT path, size, mtime FROM files WHERE " + " AND ".join("instr(plain(path), ?)" for _ in words)
+                               + " ORDER BY mtime DESC LIMIT ?", [*words, limit])
         return [{"path": f"{self.drive.name}/{p}", "size": s, "modified": time.strftime("%Y-%m-%d", time.localtime(m))}
                 for p, s, m in rows]
 

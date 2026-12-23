@@ -3,6 +3,7 @@
 import os
 import subprocess
 import time
+import unicodedata
 import zipfile
 from pathlib import Path
 
@@ -36,6 +37,25 @@ def test_reading_lists_everything_reads_documents_and_redacts(tmp_path):
     assert "Hunter2" not in drive.search("router")[0]["snippet"]
     assert [h["path"] for h in drive.find("film")] == ["iCloud/Movies/film.mkv"]
     assert drive.find("secret") == []
+
+
+def test_a_file_is_found_whatever_its_capitals_and_accents(tmp_path):
+    box = tmp_path / "box"
+    box.mkdir()
+    drive = Drive(box, tmp_path / "iCloud", remote="x:")
+    names = ["Ħamrun/Ċertifikat.pdf", "ÉCOLE.txt", unicodedata.normalize("NFD", "Crème Brûlée.txt"), "Łódź.txt",
+             "İzmir.txt", "STRAẞE.txt", "Отчёт.txt", "50%_off.txt"]
+    drive.sync([{"Path": p, "Size": 10, "ModTime": "2026-12-01T10:00:00Z"} for p in names])
+
+    def found(name):
+        return [h["path"].removeprefix("iCloud/") for h in drive.find(name)]
+
+    for asked, name in (("Ħamrun", 0), ("ħamrun", 0), ("HAMRUN", 0), ("Ċertifikat", 0), ("certifikat ħamrun", 0),
+                        ("école", 1), ("ÉCOLE", 1), ("ecole", 1), ("crème brûlée", 2), ("CREME", 2), ("łódź", 3), ("lodz", 3),
+                        ("izmir", 4), ("İZMİR", 4), ("straße", 5), ("strasse", 5), ("ОТЧЁТ", 6), ("50%_off", 7)):
+        for way in ("NFC", "NFD"):
+            assert found(unicodedata.normalize(way, asked)) == [names[name]], (asked, way)
+    assert found("ħamrun école") == [] and found("0__off") == [] and found("%") == []
 
 
 def test_a_second_session_carries_on_and_a_changed_file_is_read_again(tmp_path):
