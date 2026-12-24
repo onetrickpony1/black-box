@@ -10,6 +10,7 @@ looking at screenshots and working the mouse and keyboard of a browser on a desk
     guard.py     the safety rules, in code
     codes.py     one-time codes the owner hands over: which part of an answer is one, how long it counts, and its leaving no trace
     scan.py      a QR code on the page, shown to the owner until the page goes on; qr.py finds it on the screen and draws it again
+    digid.py     a link into the DigiD app beside its QR code, for a login the owner knows of (off by default)
     desktop.py   the headless KWin, its Xwayland and the dedicated Firefox
 
 Each errand has a folder in the data folder, `errands/YYYY-MM-DD-HHMMSS-slug/` (git-ignored: screenshots don't belong

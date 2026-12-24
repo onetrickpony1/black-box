@@ -38,6 +38,10 @@ class Channel:
     def post_image(self, path: Path, caption: str) -> bool:
         raise NotImplementedError
 
+    def post_unkept(self, text: str) -> bool:
+        """A message with a secret in it (a login's link): it is noted nowhere on this side, not even in the process list."""
+        return False
+
     def say(self, text: str, image: Path | None) -> bool:
         """A message, under a picture when there is one."""
         return self.post_image(image, text) if image else self.post(text)
@@ -80,6 +84,9 @@ class FileChannel(Channel):
     def post_image(self, path: Path, caption: str) -> bool:
         return self._out(kind="image", path=str(path), text=caption)
 
+    def post_unkept(self, text: str) -> bool:
+        return self._out(kind="text", text="(a message that isn't kept)")
+
     def ask(self, folder, n, text, choices, image, expires, link="") -> str:
         self._out(kind="question", n=n, text=text, choices=choices, image=str(image or ""), link=link)
         return ""
@@ -120,6 +127,13 @@ class LiveChannel(Channel):
         if self.chat == CHAT:
             posted.record(caption)
         return True
+
+    def post_unkept(self, text: str) -> bool:
+        try:
+            return subprocess.run([self.exe, "notify", "--chat", self.chat], input=text, capture_output=True, text=True, check=False,
+                                  timeout=60).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            return False
 
     def offer(self, text, question, data, key, image, expires) -> bool:
         from .. import suggestions

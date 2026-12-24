@@ -29,6 +29,7 @@ brief and the chat's other tools go on.
 | **Errands** | | |
 | `errand_signins` | `false` | start errands with the sign-ins from your own Firefox |
 | `errand_view` | `false` | captchas and sign-ins from your phone, over Tailscale (see below) |
+| `errand_digid_link` | `false` | at a DigiD login, a link that opens the DigiD app on this phone, beside the QR code (see below) |
 | `errand_allow_sites` | `[]` | sites kept out by default (email, banks), but let through |
 | `errand_block_sites` | `[]` | sites whose sign-in errands never get |
 | **Models** | | |
@@ -53,6 +54,12 @@ do it yourself in a live view of its browser.
 With `errand_signins = true` an errand also starts with the sign-ins from your own Firefox, so it can use your accounts on
 shops and booking sites. An errand reads pages that may try to steer it, so email accounts, banks, password managers and
 government logins stay behind.
+
+At a login an errand sends you the page's QR code to scan with your app. With `errand_digid_link = true` a DigiD login comes with a link as well,
+for when your phone is the only screen you have. **It gives up a protection:** opened this way, the DigiD app doesn't have you
+compare the letters, which is what stops you from approving somebody else's login. So the link only comes when you gave this errand the
+code from your DigiD app in the last ten minutes, and it says what you log in to. Look whether the app names the same before you
+give your PIN, and never use such a link that you didn't expect. It hasn't been tried on a real login yet.
 
 ## Adding a mail account
 

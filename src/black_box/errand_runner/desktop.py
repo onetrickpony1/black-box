@@ -1158,6 +1158,21 @@ class Desktop:
         except (MarionetteError, OSError, DesktopError):
             return ""
 
+    def read_top(self, js: str) -> tuple[str, dict]:
+        """The address of the page in front as the browser itself gives it, and what a script reads from that page (never from a
+        frame in it). ("", {}) when it can't be read, or went on to another page meanwhile."""
+        if self.plain:
+            return "", {}
+
+        def read(mn):
+            self._front(mn)
+            before, got = mn.call("WebDriver:GetCurrentURL"), mn.script(js)
+            return (str(before), got) if isinstance(got, dict) and mn.call("WebDriver:GetCurrentURL") == before else ("", {})
+        try:
+            return self._page(read)
+        except (MarionetteError, OSError, DesktopError):
+            return "", {}
+
     def page_text(self, limit: int = 6000) -> dict:
         if self.plain:
             return self._read("text", limit=limit) or {"error": "not readable now"}

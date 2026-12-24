@@ -16,7 +16,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import (
-    ANSWER, ANSWERS, BLOCKED, DESKTOP, MESSAGES, OUTCOMES, QUESTION, RESULT, RUN, STATE, STEPS, STOP, codes, committed, guard, qr, scan,
+    ANSWER, ANSWERS, BLOCKED, DESKTOP, MESSAGES, OUTCOMES, QUESTION, RESULT, RUN, STATE, STEPS, STOP, codes, committed, digid, guard, qr, scan,
     is_check, read_json, write_json)
 from .channel import EXPIRES, Channel, headed, wait_answer
 
@@ -200,6 +200,8 @@ class Session:
         self._code_at, self._code_shots = "", 0
         self.scanned = bool(state.get("scan"))  # whether a QR code was shown to them: then none is left in the screenshots
         self._pictures, self._unread = 0, False
+        self._typed_code: tuple[list[str], float] | None = None  # where a code they gave was typed, and when they gave it
+        self._linked = ""  # the last link into the DigiD app they were sent: only here, never on disk
         self._unsaid = False  # whether the last thing typed was refused here, so the site never got it
         self.lapsed = bool(state.get("lapsed"))  # whether the last question ran out with no answer
         self.dry_run = bool(self.run.get("dry_run"))
@@ -468,6 +470,8 @@ class Session:
             if place and i < len(text) and not (box := self._next_box(box)):
                 return (f"Typed only the first {i} of {len(text)} characters: then the page left the boxes for the code. Look at the "
                         "screen before you go on.")
+        if self.code.whole:
+            self._typed_code = self.code.hosts, self.code.at
         whole = len(text) == len(self.code.code)
         said = f"Typed the code ({len(text)} characters)." if whole else f"Typed {len(text)} of the code's characters."
         return said + ("" if verdict.final else self._moved_on())
@@ -639,6 +643,7 @@ class Session:
             hosts = self._hosts(focus if guard.code_box(focus) else None)
             if not all(hosts):
                 return Reply(NO_ADDRESS + (YES_OVER if ended else ""))
+            self._typed_code = None
             self.code, self.coded = None, True  # a new question for one: the last code is over, whatever they answer
         shown_code = None
         if kind == "scan":
@@ -707,6 +712,7 @@ class Session:
                                        link=view.url if view else "")
                 if shown_code:
                     self._pictures += 1
+                    self._app_link(shown_code.code, hosts)
             except Exception as exc:  # noqa: BLE001 - the errand goes on, and hears that nobody was asked
                 return self._unsent(n, kind, question, exc)
             began = self.clock()
@@ -761,8 +767,30 @@ class Session:
         def send(path: Path, new: qr.Code) -> bool:
             self._pictures += 1
             words = f"A new code on {codes.spoken(hosts)}: the one before is over. Scan this one."
-            return self._pictures <= scan.MOST and self.channel.post_image(path, f"🧭 {headed(self.label, words)}")
+            went = self._pictures <= scan.MOST and self.channel.post_image(path, f"🧭 {headed(self.label, words)}")
+            if went:
+                self._app_link(new, hosts)
+            return went
         return scan.Shown(self.folder, self.desktop, code, _host, send), hosts, ""
+
+    def _app_link(self, code: qr.Code | None, hosts: list[str]) -> None:
+        """Sends the link that opens the DigiD app on their phone, after the picture of the code it is for, when all that digid.py
+        asks for is so. The picture has gone whatever happens here, and why there is no link is logged without the page's words."""
+        try:
+            if self.check or not code or not digid.wanted():
+                return
+            typed, now = self._typed_code, self.clock()
+            if not typed or typed[0] != hosts or len(hosts) != 1 or not 0 <= now - typed[1] <= digid.WITHIN:
+                return
+            name, to = digid.offered(self.desktop)
+            there = qr.find(self.desktop.picture(), *code.middle)  # the page may have gone on to another code meanwhile
+            if not to or to == self._linked or not there or there.rows != code.rows:
+                return
+            again, self._linked = bool(self._linked), to
+            went = self.channel.post_unkept(f"🧭 {headed(self.label, digid.message(name, to, again))}")
+            self._log("app_link", {}, "Sent." if went else "Not sent.")
+        except Exception as exc:  # noqa: BLE001 - the code itself has been sent
+            self._log("app_link", {}, f"Not sent: {type(exc).__name__}.")
 
     def _unsent(self, n: int, kind: str, question: str, exc: Exception) -> Reply:
         """A question that couldn't be sent is over at once. What the owner said just then isn't its answer, but a message

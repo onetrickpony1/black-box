@@ -144,6 +144,7 @@ class Given:
 
     def __init__(self, code: str, hosts: list[str], now: float):
         self.code, self.hosts, self.at = code, list(hosts), now
+        self.put = ""  # what of it was typed so far
         self.left = TRIES * len(code)  # characters: one box may take it whole, another one by one
 
     def why_not(self, hosts: list[str], now: float) -> str:
@@ -159,6 +160,12 @@ class Given:
 
     def typed(self, text: str) -> None:
         self.left -= len(bare(text))
+        self.put += bare(text)
+
+    @property
+    def whole(self) -> bool:
+        """Whether all of it was typed, at once or piece by piece."""
+        return self.code.casefold() in self.put.casefold()
 
 
 def spoken(hosts: list[str]) -> str:

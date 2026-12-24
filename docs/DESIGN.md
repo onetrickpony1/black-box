@@ -686,6 +686,19 @@ changes nothing in what is found.
 - *Its picture isn't kept.* The file goes once it is sent, a screenshot that shows a code goes at the next step, and when Claude has ended
   `scan.forget` takes out what is left, with the pictures in `claude.jsonl`. A last screenshot that shows one isn't sent. What stays is the message in
   the chat. The code in it runs out by itself.
+- *A link into the DigiD app* (`digid.py`, off until `errand_digid_link = true`). An owner with only their phone can't scan its own screen.
+  Beside the QR code they then get DigiD's own app link, made from what the page's code block holds. **What it gives up:** the link says
+  that the login was started on this phone, and then the app leaves out the comparison of its letters with the page's. That comparison
+  stops the owner from approving a login somebody else started. The limits stand in for it, since together they tie the link to a login the owner
+  has just taken part in: the page in front is https on `digid.nl` or under it, by the address the browser gives, and not in a frame; the owner
+  gave this errand a code on that same host in the last ten minutes, and all of it was typed; the message names what they
+  log in to, read from the page ("Inloggen bij ..."), to compare with the app before their PIN; and the code holds a login with exactly
+  the four known parts and nothing else. When one of these fails there is only the QR code. A repeat check never gets here. What they don't cover: an owner who
+  doesn't read the name, and an errand that a page talked into another login than the one asked for, when the owner gives the code for it all the same.
+- *That link is a secret.* It goes in a message of its own, through the standard input of `wrong-number notify`, so it isn't in the process
+  list, `posted.jsonl`, the suggestion or the errand's folder. `steps.jsonl` says only that one was sent. A new code gets a new link. What stays is the message
+  itself, on the chat server and the phone, and in wrong-number's memory for replies: answer that message with Reply, and the chat's Claude gets the
+  link quoted. Tapping it allows nothing in black-box.
 - *Refused here isn't refused there.* A refusal says that the site never got it, and a summary that blames the site after one goes
   back once.
 - *Addresses:* http and https only, without a user name in them; on the bench, only the bench.

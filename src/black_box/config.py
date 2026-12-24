@@ -47,6 +47,7 @@ class Config:
     receipts_model: str = "sonnet"  # the model that reads what was paid out of them
     errand_signins: bool = False  # errands start with the sign-ins from your own Firefox (see errand_runner/signins.py)
     errand_view: bool = False  # captchas and sign-ins from your phone, over Tailscale (see errand_runner/view.py)
+    errand_digid_link: bool = False  # a link into the DigiD app beside its QR code (see errand_runner/digid.py)
     errand_allow_sites: list[str] = field(default_factory=list)  # kept out by default (email, banks), but let through
     errand_block_sites: list[str] = field(default_factory=list)  # sites whose sign-in errands never get
     brief_voice: bool = False  # the morning brief also as a voice message; set_brief_voice in the chat overrides it
