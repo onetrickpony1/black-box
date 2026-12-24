@@ -299,7 +299,7 @@ def total(found: list[dict]) -> dict[str, float]:
 
 # the month's message
 
-def _holiday(day: date) -> bool:
+def bank_holiday(day: date) -> bool:
     """A weekday on which banks don't move money between them in the euro area."""
     if (day.month, day.day) in ((1, 1), (5, 1), (12, 25), (12, 26)):
         return True
@@ -314,7 +314,7 @@ def _holiday(day: date) -> bool:
 def last_day_to_pay_in(first: date) -> date:
     """The last banking day before a payment: money moved then is there in time."""
     day = first - timedelta(days=1)
-    while day.weekday() >= 5 or _holiday(day):
+    while day.weekday() >= 5 or bank_holiday(day):
         day -= timedelta(days=1)
     return day
 

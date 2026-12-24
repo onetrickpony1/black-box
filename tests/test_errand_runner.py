@@ -2399,6 +2399,10 @@ def test_the_box_is_looked_for_before_the_owner_is_asked(store):
     ("Enter the code in the picture in your Bistro app and tell me when it's done.", False),
     ("Enter this code in your Bistro app, then tell me.", False), ("Type HWTR in your app and tell me when the login code is accepted.", False),
     ("Can you scan the QR code with your app?", False), ("Voer de code van de foto in je app in. Zeg je het als het klaar is?", False),
+    ("Do you log in with the app, or with username + password + SMS code? Tell me which.", False),
+    ("How do you want to sign in there: the app or a code by SMS?", False), ("Log je in met de app of met een sms-code?", False),
+    ("Do you log in with the app or an SMS code? If it's SMS, send me the code.", True),
+    ("Which login code did you get, by SMS or in the app?", True), ("How do I log in: what is the code from your SMS or app?", True),
     ("What is your postal code?", False), ("Do you have a discount code? I can't enter the form without one.", False),
     ("Which confirmation code did you get with your booking?", False), ("Do you want a window seat?", False)])
 def test_a_question_that_has_them_type_a_code_themselves_goes_back(store, question, asks):
@@ -2407,6 +2411,11 @@ def test_a_question_that_has_them_type_a_code_themselves_goes_back(store, questi
     s, _ = session(folder, focus=CODE_BOX)
     if asks:
         assert "kind 'code'" in s.ask_owner(question, "info").text and not (folder / "outbox.jsonl").exists()
+
+
+def test_what_goes_back_says_how_to_ask_for_the_way_in(store):
+    s, _ = session(errand(store), focus=CODE_BOX)
+    assert "kind 'choose'" in s.ask_owner("What is the sms code for this login?", "info").text
 
 
 def test_a_code_that_answers_another_question_allows_nothing_and_isnt_kept(store):

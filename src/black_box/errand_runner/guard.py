@@ -627,14 +627,22 @@ _INTO_APP = re.compile(r"\b(?:enter|type|put|fill|use|voer|typ|vul|gebruik) (?:(
 # and one that sends them to type it in themselves: an errand can do that once they give it
 _THEMSELVES = re.compile(r"\blive ?view\b|\b(?:can ?t|cannot|can not|may not|not allowed|not able|unable|kan|mag)\b(?: \w+){0,5} "
                          r"(?:type|enter|fill|typen|invullen|invoeren)\b", re.IGNORECASE)
+# and one about the way to log in: "with the app, or with an SMS code?" is answered by naming one
+_WAY = re.compile(r"\b(?:log(?:ging)?|sign(?:ing)?|inloggen|aanmelden|login)\b", re.IGNORECASE)
+_ONE_OF = re.compile(r"\b(?:do|which|how|would|shall|should|want|prefer|welke|hoe|wil|log je)\b.*\b(?:or|of)\b", re.IGNORECASE)
+_HAND_IT = re.compile(r"\b(?:what|which|send|give|share|tell|reply|read|need\w*|type|enter|fill|wat|welke|stuur|geef|noem|typ) "
+                      r"(?:(?!or\b|of\b|which\b|welke\b)\w+ ){0,6}(?:code|otp|pin)\b|\b(?:what is|what s|wat is) (?:it|the|de|die)\b|"
+                      r"\b(?:send|give|tell|stuur|geef) (?:me |mij )?(?:it|that|die|hem)\b", re.IGNORECASE)
 _THINGS = re.compile(r"\b(?:booking|reservation|order|parcel|ticket|boeking|bestelling|reservering)\b", re.IGNORECASE)
 
 
 def asks_for_code(question: str) -> bool:
     """Whether a question to the owner asks for a one-time code, or has them type one in themselves. Not one that shows them a
-    code for their app."""
+    code for their app, or asks which way they log in."""
     words = _NO_SUCH.sub(" ", OTHER_CODE.sub(" ", _as_words(question)))
     if not _tells_of_code(words) or _INTO_APP.search(words):
+        return False
+    if _WAY.search(words) and _ONE_OF.search(words) and not _HAND_IT.search(words) and not _THEMSELVES.search(words):
         return False
     return bool(_THEMSELVES.search(words)) or \
         bool(_WANTS.search(words)) and not _SHOWS.search(words) and not _THINGS.search(words)

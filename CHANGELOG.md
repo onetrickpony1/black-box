@@ -86,7 +86,12 @@
 - **A link into the DigiD app, for when your phone is your only screen.** Off by default: `errand_digid_link = true` turns it on. It
   comes beside the QR code of a DigiD login, after you gave the errand the code from the app. Opened this way the app doesn't have you compare the
   letters, so check that it names what the message names before you give your PIN. When the page's code holds the app's letters,
-  they have to be the ones you gave. Whether the app accepts the link isn't known yet.
+  they have to be the ones you gave. The link comes right after the picture. If your phone's browser then says that you have to log in
+  again, ignore that: the errand carries on.
+- **A reminder to phone or visit somebody comes on a day they are open.** An errand passes on the opening hours the page gives, else it counts on
+  weekdays from 09:00, and Christmas and New Year don't count. A follow-up no longer adds a second reminder for the same thing in
+  other words.
+- **An errand can ask which way you log in** ("with the app, or with an SMS code?"). That was taken for asking for the code.
 - **Errands.** A yes covers only the price you were told: if the button says another amount, it asks again. A long errand says
   once that it is still going. A repeat check that gets stuck on a human check, a sign-in or your details offers to look with
   you there. The live view says when it is loading, when the connection drops, when the check has passed and when it is about to

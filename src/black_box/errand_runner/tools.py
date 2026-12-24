@@ -143,7 +143,7 @@ def build(folder: Path, session: Session | None = None) -> FastMCP:
 
     @mcp.tool()
     def finish(outcome: str, summary: str, details: str, offer: str = "", offer_until: str = "", todo: str = "",
-               todo_by: str = "", todo_at_home: bool = False, todo_replaces: bool = False,
+               todo_by: str = "", todo_at_home: bool = False, todo_open: str = "", todo_replaces: bool | None = None,
                awaits: Awaits | None = None, check_for: str = "", check_until: str = ""):
         """End the errand. outcome: done (it was done after the owner's yes, or you found out what they asked), ready (stopped before the final step,
         as asked, or a dry run), declined (the owner said no), needs_owner (they must do something themselves,
@@ -160,8 +160,9 @@ def build(folder: Path, session: Session | None = None) -> FastMCP:
         todo: what the owner must do themselves afterwards by a set day ("Hand in the kettle at a post office"), with
         that last day in todo_by (YYYY-MM-DD, or YYYY-MM-DDTHH:MM) and todo_at_home true when it can only be
         done where they live, or with something that is there (handing in what was delivered to their home), also when
-        they are away now. todo_replaces: true when an earlier errand's reminder is told to you and this takes its
-        place. A reminder is set from it and said by itself: put the task and its last day
+        they are away now. todo_open: for what can only be done while somebody is open (to phone, to visit), the days and
+        hours as the page gives them, on the owner's clock: "Mon-Fri 08:30-17:00; Sat 10:00-14:00". todo_replaces: when an
+        earlier errand's reminder is told to you, true if this is the same thing or takes its place, else false. A reminder is set from it and said by itself: put the task and its last day
         in the summary, never that you will remind them.
         awaits: with outcome done, what somebody else now has to do: pay money back, answer what was sent, leave a
         cancelled subscription uncharged. It is watched by itself and the owner hears when it comes or is late: never say
@@ -172,7 +173,7 @@ def build(folder: Path, session: Session | None = None) -> FastMCP:
         checking, so leave that out of the summary. check_until: when it is too late for it (YYYY-MM-DDTHH:MM, or a
         date)."""
         return _out(s.finish(outcome, summary, details, offer, offer_until, todo, todo_by, todo_at_home, todo_replaces,
-                             awaits.model_dump(exclude_none=True) if awaits else None, check_for, check_until))
+                             awaits.model_dump(exclude_none=True) if awaits else None, check_for, check_until, todo_open))
 
     if s.check:  # nobody is there: it can't ask or send anything, and ends its own way
         for name in ("ask_owner", "report", "finish"):

@@ -27,8 +27,10 @@ EVERY = 2  # seconds between two looks at the page
 GONE = 3  # looks without it before the code counts as gone: a page can blink
 BEFORE = 12  # screenshots from before the question that are looked through for the code
 
-HOW = ("Scan it with the app from another screen. On this phone only: save it to Photos and press and hold the code, which some "
-       "apps allow. I carry on by myself once the page does.")
+ON = "I carry on by myself once the page does."
+PHOTOS = "On this phone only: save it to Photos and press and hold the code, which some apps allow."
+HOW = f"Scan it with the app from another screen. {PHOTOS} {ON}"
+LINKED = f"The link for this phone comes next; the picture is for scanning from another screen. {ON}"  # instead of HOW, with a link
 WHERE = "Not asked: give x and y too, the middle of the QR code on the screenshot."
 NOT_THERE = ("Not asked yet: no whole QR code can be read at ({}, {}). Scroll until all of it shows, take a screenshot and ask again with "
              "its middle as x and y. If it is another kind of code, ask again just the same: the whole screen is sent then.")

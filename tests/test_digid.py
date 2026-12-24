@@ -2,6 +2,7 @@
 
 import json
 import os
+import string
 import subprocess
 import threading
 import time
@@ -94,11 +95,37 @@ def show(s):
 def test_a_login_the_owner_gave_a_code_for_comes_with_a_link(store):
     s, _ = login(store)
     said, = show(s)
-    url = said[said.index("<") + 1:said.index(">")]
+    url = said[said.index("](") + 2:said.index(")")]
     assert url.startswith("https://app.digid.nl/digid-app?browser=safari&data=") and url.count("&") == 1
     assert unquote(url.split("&data=")[1]) == REAL
-    assert said.count("Example Clinic") == 2 and "before you give your PIN" in said
+    assert set(url) <= set(string.ascii_letters + string.digits + ":/?=&-%._") and "[open the DigiD app](" in said  # no way out of the brackets
+    assert 'names "Example Clinic"' in said and "log in again: ignore that" in said and len(said.replace(url, "")) < 200
     assert s.approvals.live(s.clock()) is None
+
+
+def test_the_link_follows_the_picture_at_once_and_the_two_texts_fit(store, monkeypatch):
+    s, d = login(store)
+    order = []
+    ask, link, read = s.channel.ask, s.channel.post_unkept, d.read_top
+    monkeypatch.setattr(s.channel, "ask", lambda *a, **kw: order.append("picture") or ask(*a, **kw))
+    monkeypatch.setattr(s.channel, "post_unkept", lambda text: order.append("link") or link(text))
+    monkeypatch.setattr(d, "read_top", lambda js: order.append("page") or read(js))
+    show(s)
+    assert order == ["page", "picture", "link"]  # nothing is looked up between the two
+    text = s.channel.got[0][0]
+    assert "link for this phone comes next" in text and "Photos" not in text and "I carry on by myself" in text
+
+
+def test_without_a_link_the_picture_says_how_to_scan_it_and_so_does_a_link_that_failed(store, monkeypatch):
+    s, d = login(store)
+    d.page.update(text="Inloggen")
+    show(s)
+    assert "Photos" in s.channel.got[0][0] and "comes next" not in s.channel.got[0][0]
+    s, _ = login(store)
+    monkeypatch.setattr(s.channel, "post_unkept", lambda text: False)
+    show(s)
+    assert "could not be sent" in everything(s.folder) and "Photos" in everything(s.folder) and UUID not in everything(s.folder)
+    assert why(s) == ["Not sent: the message didn't go."]
 
 
 def test_the_link_is_written_nowhere(store):
@@ -225,8 +252,7 @@ def test_a_new_question_for_a_code_ends_what_the_last_one_allowed(store):
 def test_a_repeat_check_gets_none(store):
     s, d = login(store)
     s.check = True
-    s._app_link(qr.find(d.picture(), 480, 340), ["digid.nl"])
-    assert s.channel.links == []
+    assert s._app_link(qr.find(d.picture(), 480, 340), ["digid.nl"]) is None
 
 
 def test_each_code_has_one_link_of_its_own(store):
@@ -237,6 +263,7 @@ def test_each_code_has_one_link_of_its_own(store):
     s.ask_owner(ASK, "scan", x=480, y=340)
     assert len(s.channel.got) == 2 and len(s.channel.links) == 2
     assert UUID in s.channel.links[0] and "ffffffff" in s.channel.links[1] and "before this one is over" in s.channel.links[1]
+    assert "link for this phone comes next" in s.channel.got[1][0]
 
 
 def test_the_same_link_isnt_sent_for_another_code(store):

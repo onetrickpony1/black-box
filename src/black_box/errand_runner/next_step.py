@@ -16,7 +16,7 @@ import shutil
 from datetime import datetime, time, timedelta
 from pathlib import Path
 
-from . import QUESTION, RESULT, RUN, STATUS, STOP, codes, committed, read_json, write_json
+from . import QUESTION, RESULT, RUN, STATUS, STOP, codes, committed, opening, read_json, write_json
 from .runner import launch
 
 log = logging.getLogger(__name__)
@@ -46,8 +46,10 @@ def parse(value: object) -> datetime | None:
 
 # the reminder
 
-def reminder_time(root: Path, due: datetime, at_home: bool, now: datetime) -> tuple[datetime, str] | None:
-    """When to remind of something due (the owner's clock): in a few days, two days before at the latest, and when it
+def reminder_time(root: Path, due: datetime, at_home: bool, now: datetime, what: str = "",
+                  open_: str = "") -> tuple[datetime, str] | None:
+    """When to remind of something due (the owner's clock): in a few days, two days before at the latest; when it can only be
+    done while somebody is open (open_, or office hours when `what` is to phone or go there), on a day they are; and when it
     can only be done at home, on a day they are there. Returns the computer's time and what to say about it, or None
     when there is no time left for one."""
     from .. import travel, trips
@@ -66,28 +68,44 @@ def reminder_time(root: Path, due: datetime, at_home: bool, now: datetime) -> tu
     when = next((c for c in choices if here + timedelta(minutes=30) < c < due), None)
     if when is None:
         return None
+    hours, closed = opening.parse(open_) or opening.needed(what), ""
+    if hours:
+        if open_day := opening.best(hours, here, due, choices[0]):
+            when = open_day
+        else:
+            closed, hours = "though they aren't open again before it's due" if opening.parse(open_) else "", None
     at, last = pc(when), pc(due)
     if not at_home:
-        return at, ""
+        return at, closed
     for _ in range(5):  # one trip may follow another
         span = trips.at(root, at, now)
         if span is None:
-            return at, ""
+            return at, closed
         back = span["back"] or span["to"]
         if back is not None:
             home = datetime.combine(back.date() + timedelta(days=1), HOUR)  # the computer's clock is home's
             if home >= last:
                 home = back + timedelta(hours=2)
+            if hours:
+                home = next(opening.moments(hours, home, last, now=False), last)
             if home < last:
                 if trips.at(root, home, now) is None:
                     return home, "when you're back"
                 at = home
                 continue
         leave = datetime.combine(span["from"].date() - timedelta(days=1), HOUR)
-        if leave > now + timedelta(minutes=30):
+        if hours and leave > now:
+            leave = max(opening.moments(hours, now, datetime.combine(leave.date(), time(23, 59))), default=now)
+        if leave > (now if hours else now + timedelta(minutes=30)):
             return leave, "before you leave"
         return at, f"but you're only back on {trips.day_text(back)}" if back else "though you're away"
-    return at, ""
+    return at, closed
+
+
+def _words(what: str, by: str) -> str:
+    """The reminder's own words."""
+    due = parse(by)
+    return f"{what.rstrip('.')} (by {due:%a} {due.day} {due:%b}" + (f" {due:%H:%M}" if len(by.strip()) > 10 else "") + ")"
 
 
 def remind(run: dict, result: dict, now: datetime | None = None) -> str:
@@ -105,14 +123,13 @@ def remind(run: dict, result: dict, now: datetime | None = None) -> str:
 
     now = now or datetime.now()
     store = Store(Path(run["data"]))
-    found = reminder_time(store.root, due, bool(todo.get("at_home")), now)
+    found = reminder_time(store.root, due, bool(todo.get("at_home")), now, str(todo["what"]), str(todo.get("open") or ""))
     if found is None:
         return ""
     moment, why = found
     where = travel.owner_zone(store.root, now)
     wall, here = travel.local(moment, where), travel.local(now, where)
-    by = f"{due:%a} {due.day} {due:%b}" + (f" {due:%H:%M}" if len(str(todo["by"]).strip()) > 10 else "")
-    text = f"{todo['what'].rstrip('.')} (by {by})"
+    text = _words(str(todo["what"]), str(todo["by"]))
     schedule = Schedule(store)
     when = wall.isoformat(timespec="minutes")
     old = _same(schedule, run, text, bool(todo.get("replaces")))
@@ -129,18 +146,48 @@ def remind(run: dict, result: dict, now: datetime | None = None) -> str:
     return result["reminder_line"]
 
 
-def _same(schedule, run: dict, text: str, replaces: bool) -> str:
-    """The open reminder set by an errand this one follows, when it says the same or this one takes its place."""
-    root, name = Path(run["data"]) / "errands", str(run.get("follows") or "")
+def _left(schedule, run: dict) -> dict[str, str]:
+    """The open reminders set by the errands this one goes on from, and by others that went on from those, newest first."""
+    from . import chat
+
+    if not run.get("follows"):
+        return {}
+    runs = {f.name: read_json(f / RUN, {}) or {} for f in chat.folders(Path(run["data"]))}
+
+    def first(name: str) -> str:
+        seen = set()
+        while name in runs and runs[name].get("follows") and name not in seen:
+            seen.add(name)
+            name = str(runs[name]["follows"])
+        return name
+
+    start = first(str(run["follows"]))
     still = {r["id"]: r["text"] for r in schedule.reminders()}
-    for _ in range(10):
-        if not name:
-            break
-        rid = (read_json(root / name / RESULT) or {}).get("reminder")
-        if rid in still and (replaces or still[rid].casefold() == text.casefold()):
+    ids = [(read_json(Path(run["data"]) / "errands" / name / RESULT) or {}).get("reminder")
+           for name in sorted(runs, reverse=True) if name != run.get("id") and first(name) == start]
+    return {rid: still[rid] for rid in ids if rid in still}
+
+
+def standing(run: dict, what: str, by: str) -> list[str]:
+    """The reminders earlier errands of this one left that may be for the same thing as what the owner is now to do. The errand is
+    asked, since the same thing is seldom put in the same words. [] when one says exactly this: that one is changed anyway."""
+    from ..schedule import Schedule
+    from ..store import Store
+
+    left = list(_left(Schedule(Store(Path(run["data"]))), run).values()) if run.get("follows") else []
+    return [] if _words(what, by).casefold() in (text.casefold() for text in left) else left
+
+
+def _same(schedule, run: dict, text: str, replaces: bool) -> str:
+    """The open reminder an earlier errand of this one left, when it says the same or this one takes its place: of several, the one
+    most like it."""
+    from .. import said
+
+    left = _left(schedule, run)
+    for rid, old in left.items():
+        if old.casefold() == text.casefold():
             return rid
-        name = str((read_json(root / name / RUN) or {}).get("follows") or "")
-    return ""
+    return max(left, key=lambda rid: len(said.telling(left[rid]) & said.telling(text)), default="") if replaces else ""
 
 
 # the question at the end

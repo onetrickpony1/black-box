@@ -607,7 +607,7 @@ and, for a delivery errand, the parcels black-box knows from the mail. The model
 | `read_page` | The page's visible text, cheaper than a screenshot for menus and prices. |
 | `ask_owner(question, kind, choices, alternatives, held_minutes, x, y)` | Puts a question to the owner and waits for the answer. `kind` is approve, choose, signin, captcha, code (a one-time code), scan (a QR code at `x`, `y` for an app of theirs) or info. The ask comes first, in at most 220 characters; `alternatives` are the free ways it passed over, `held_minutes` how long the page keeps this. |
 | `report(text)` | A progress message with a screenshot (four at most). |
-| `finish(outcome, summary, details, offer, offer_until, todo, todo_by, todo_at_home, todo_replaces, awaits, check_for, check_until)` | The end: done, ready, declined, needs_owner, failed or stopped. The summary is what the owner is sent, under 300 characters. The details (what went in each box, choices made) are only kept, for `errand_status` and a follow-up. The offer and the todo are what comes next (see below). `awaits` is what somebody else still has to do (see Loose ends), and `check_for` what to keep checking for when it wasn't there: the owner is asked whether to. |
+| `finish(outcome, summary, details, offer, offer_until, todo, todo_by, todo_at_home, todo_open, todo_replaces, awaits, check_for, check_until)` | The end: done, ready, declined, needs_owner, failed or stopped. The summary is what the owner is sent, under 300 characters. The details (what went in each box, choices made) are only kept, for `errand_status` and a follow-up. The offer and the todo are what comes next (see below). `awaits` is what somebody else still has to do (see Loose ends), and `check_for` what to keep checking for when it wasn't there: the owner is asked whether to. |
 
 **Safety, in code.** Each action is judged by `guard.py` with a fresh look at the page through Firefox's Marionette
 (on 127.0.0.1, port chosen by Firefox, written into the profile): the element under the cursor, read by
@@ -699,13 +699,19 @@ changes nothing in what is found.
   stops the owner from approving a login somebody else started. The limits stand in for it, since together they tie the link to a login the owner
   has just taken part in: the page in front is https on `digid.nl` or under it, by the address the browser gives, and not in a frame; the owner
   gave this errand a code on that same host in the last ten minutes, and all of it was typed; the message names what they
-  log in to, read from the page (the line after "Inloggen bij", or the rest of that line), to compare with the app before their PIN; and the
+  log in to, read from the page (the line after "Inloggen bij", or the rest of that line), to compare with the app; and the
   code holds a login with the known parts and nothing else. On the page as it is now one of those parts is the app's letters. When they
   are there they have to be the ones the owner gave from their app, which gives back a part of the comparison the link skips: it ties this
   very code to the letters on their phone. It doesn't say who the login is for, so the name still counts. When one of these fails there is only the QR code, and
-  `steps.jsonl` says why in fixed words ("no name", "payload: unknown action"), never what the page or the code said. Whether the
-  app accepts such a link isn't known yet. A repeat check never gets here. What they don't cover: an owner who
+  `steps.jsonl` says why in fixed words ("no name", "payload: unknown action"), never what the page or the code said. The
+  app took such a link at a first real login (December 2026). Afterwards it opens the phone's own browser at digid.nl, which knows of no
+  login and says to log in again, so the message says to ignore that: the errand's browser has gone on. A repeat check never gets here. What they don't cover: an owner who
   doesn't read the name, and an errand that a page talked into another login than the one asked for, when the owner gives the code for it all the same.
+- *It comes at once, and by name.* The link is worked out before the picture goes and sent straight after it, with nothing looked up in
+  between, and the picture's text then leaves out how to scan from Photos. It shows as "open the DigiD app", not as its address. Elsewhere a
+  message has to show where a link goes (#24), because the words and the address come from somebody else. Here both come from `digid.py`: the
+  host and path are constants, and what the page's code holds is checked part by part and percent-encoded whole, so it can neither change
+  where the link goes nor end it early. wrong-number passes the address on as it is.
 - *That link is a secret.* It goes in a message of its own, through the standard input of `wrong-number notify`, so it isn't in the process
   list, `posted.jsonl`, the suggestion or the errand's folder. `steps.jsonl` says only whether one was sent. A new code gets a new link. What stays is the message
   itself, on the chat server and the phone, and in wrong-number's memory for replies: answer that message with Reply, and the chat's Claude gets the
@@ -747,8 +753,16 @@ needs a yes of its own, since only `ask_owner` gives approvals. It covers only t
 
 - *The owner's part.* A `todo` with its last day becomes a reminder without asking, and the message says when it comes:
   in three days, two days before the last day when that is sooner, and for what can only be done at home on the day
-  after they are back (`trips.at`), or before they leave. A follow-up whose todo
-  takes its place (`todo_replaces`) changes that reminder instead of adding one.
+  after they are back (`trips.at`), or before they leave.
+- *While they are open* (`opening.py`). What can only be done in opening hours is reminded of soon after opening, from 09:00 when that leaves
+  time. `todo_open` has the days and hours from the page, on the owner's clock ("Mon-Fri 08:30-17:00; Sat 10:00-14:00"), and what can't
+  be read goes back. Something to phone or go somewhere for without hours gets weekdays from 09:00 to 17:00. The day is the last open one
+  up to the usual day, else the first after it. Today counts while they are open for another half hour. Weekends count only when the hours say so, and
+  the days the euro area's banks are closed never do (`money.bank_holiday`: Christmas, New Year, Easter, 1 May). With no open
+  day left the usual time stays, and the message says so.
+- *One reminder for one thing.* A follow-up whose todo takes the place of an earlier one (`todo_replaces`) changes that reminder instead of
+  adding one. All errands that go on from the same first one count, dry runs too. The same words are the same thing. In other words only the
+  errand can tell, so when it hasn't said, `finish` goes back once with the reminders that are still open.
 - *The next errand.* An `offer` ("Want me to book 19:00 for two?") goes out as a suggestion with the action
   `errand_next`, open for two days or until `offer_until`. Its yes starts a follow-up, not a dry run. That yes only
   starts it: the approvals `guard.py` counts are given by `ask_owner` inside the new errand.

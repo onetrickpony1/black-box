@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from black_box import posted, suggestions, trips
-from black_box.errand_runner import QUESTION, RESULT, RUN, STATUS, STEPS, STOP, chat, next_step, runner
+from black_box.errand_runner import QUESTION, RESULT, RUN, STATUS, STEPS, STOP, chat, next_step, opening, runner
 from black_box.errand_runner import channel as ch
 from black_box.schedule import Schedule
 from black_box.store import FilingError
@@ -258,6 +258,110 @@ def test_going_on_from_an_errand_moves_its_reminder_instead_of_adding_one(store,
     tell(phone, ended(store, {"outcome": "done", "summary": "Asked.", "todo": other}, NOW + timedelta(hours=2),
                       follows=first.name))
     assert len(reminded(store)) == 2
+
+
+HOURS = "Mon-Fri 08:30-17:00"
+PHONE = "Phone Example Clinic to book the scan"
+
+
+@pytest.mark.parametrize("now, by, what, hours, when, why", [
+    ("2026-12-24T14:00", "2026-12-31", PHONE, HOURS, "2026-12-24T14:30", ""),  # not on Sunday the 27th, nor at Christmas
+    ("2026-12-24T16:15", "2026-12-31", PHONE, HOURS, "2026-12-24T16:30", ""),  # open for a while yet
+    ("2026-12-24T16:45", "2026-12-31", PHONE, HOURS, "2026-12-28T09:00", ""),  # too late for today
+    ("2026-12-24T14:00", "2026-12-31", PHONE, "", "2026-12-24T14:30", ""),  # office hours when none were given
+    ("2026-12-24T14:00", "2026-12-31", "Fill in the form", "", "2026-12-27T10:00", ""),  # that can be done on a Sunday
+    ("2026-12-24T14:00", "2026-12-31", "Fill in the form", HOURS, "2026-12-24T14:30", ""),
+    ("2026-12-30T18:00", "2027-01-04T12:00", PHONE, HOURS, "2026-12-31T09:00", ""),  # 1 January is no day for it
+    ("2026-12-31T18:00", "2027-01-04T12:00", PHONE, HOURS, "2027-01-04T09:00", ""),
+    ("2026-12-31T18:00", "2027-01-04T08:45", PHONE, HOURS, "2027-01-02T10:00", "though they aren't open again before it's due"),
+    ("2027-03-01T14:00", "2027-04-01", PHONE, HOURS, "2027-03-04T09:00", ""),
+    ("2027-03-01T14:00", "2027-04-01", PHONE, "Tue 13:00-16:00; Fri 13:00-16:00", "2027-03-02T13:00", ""),  # the earlier of the two
+    ("2027-03-01T14:00", "2027-04-01", PHONE, "Fri 08:00-09:15", "2027-03-05T08:00", ""),
+    ("2027-03-01T14:00", "2027-03-02T09:00", PHONE, HOURS, "2027-03-01T14:30", ""),
+    ("2027-03-06T14:00", "2027-03-07", PHONE, "", "2027-03-06T18:00", "")])  # a weekend only: better than no reminder
+def test_what_needs_them_open_is_reminded_of_while_they_are(store, monkeypatch, now, by, what, hours, when, why):  # noqa: F811
+    monkeypatch.setattr(trips, "at", lambda *a: None)
+    got = next_step.reminder_time(store.root, next_step.parse(by), False, datetime.fromisoformat(now), what, hours)
+    assert got == (datetime.fromisoformat(when), why)
+
+
+def test_at_home_and_open_both_count(store, monkeypatch):  # noqa: F811
+    away(monkeypatch, NOW - timedelta(days=5), datetime(2027, 3, 12, 10))  # back on a Friday
+    due = next_step.parse("2027-04-01")
+    assert next_step.reminder_time(store.root, due, True, NOW, PHONE, HOURS) == (datetime(2027, 3, 15, 9), "when you're back")
+    away(monkeypatch, datetime(2027, 3, 8, 12), datetime(2027, 3, 20, 10))  # leaves on a Monday
+    monkeypatch.setattr(next_step, "SOON", timedelta(days=9))
+    due = next_step.parse("2027-03-15")
+    assert next_step.reminder_time(store.root, due, True, NOW, PHONE, HOURS) == (datetime(2027, 3, 5, 9), "before you leave")
+
+
+@pytest.mark.parametrize("text, hours", [
+    ("Mon-Fri 08:30-17:00", {d: [(510, 1020)] for d in range(5)}),
+    ("Mon – Wed 9:00 – 12:00 and 13:00-17:00, Sat 10:00-14:00; Sunday closed",
+     {**{d: [(540, 720), (780, 1020)] for d in range(3)}, 5: [(600, 840)]}),
+    ("Tuesday, Thursday 09:00-12:00", {1: [(540, 720)], 3: [(540, 720)]}), ("Sun-Mon 00:00-24:00", {6: [(0, 1440)], 0: [(0, 1440)]}),
+    ("office hours", None), ("Mon-Fri", None), ("08:30-17:00", None), ("Mon 17:00-09:00", None), ("Mon 9:00-25:00", None), ("closed", None)])
+def test_opening_hours_are_read_or_refused(text, hours):
+    assert opening.parse(text) == hours
+
+
+def test_hours_that_cant_be_read_go_back_and_good_ones_are_used(store):  # noqa: F811
+    s, _ = session(errand(store))
+    again = s.finish("needs_owner", "Phone them by 31 December.", todo=PHONE, todo_by="2026-12-31", todo_open="during office hours")
+    assert "Mon-Fri 08:30-17:00" in again.text and not (s.folder / RESULT).exists()
+    assert "Finished" in s.finish("needs_owner", "Phone them by 31 December.", todo=PHONE, todo_by="2026-12-31", todo_open=HOURS).text
+    assert set_from(s.folder, datetime(2026, 12, 24, 17, 0)) == "I'll remind you on Mon 28 Dec."
+    assert [r["when"] for r in reminded(store)] == ["2026-12-28T09:00"]
+
+
+def set_from(folder, now):
+    """The reminder a finished errand sets."""
+    return next_step.remind(json.loads((folder / RUN).read_text()), json.loads((folder / RESULT).read_text()), now)
+
+
+def chain(store, phone):  # noqa: F811
+    """A dry run that left a reminder, and a follow-up of it that left none."""
+    first = ended(store, {"outcome": "needs_owner", "summary": "They only do it by phone.",
+                          "todo": {"what": "Phone Example Clinic", "by": "2027-03-20"}}, dry_run=True)
+    tell(phone, first)
+    second = ended(store, {"outcome": "done", "summary": "Looked further."}, NOW + timedelta(hours=1), follows=first.name)
+    tell(phone, second)
+    return second
+
+
+@pytest.mark.parametrize("same", [True, False])
+def test_a_follow_up_of_a_follow_up_says_whether_it_is_the_same_thing(store, phone, same):  # noqa: F811
+    third = errand(store, follows=chain(store, phone).name)
+    s, _ = session(third)
+    said = {"outcome": "needs_owner", "summary": "Phone them by 20 March.", "todo": "Call the clinic about the scan", "todo_by": "2027-03-20"}
+    back = s.finish(**said).text
+    assert "Phone Example Clinic (by Sat 20 Mar)" in back and "todo_replaces" in back and not (third / RESULT).exists()
+    assert "Finished" in s.finish(**said, todo_replaces=same).text
+    set_from(third, NOW + timedelta(hours=2))
+    assert {r["text"] for r in reminded(store)} == {"Call the clinic about the scan (by Sat 20 Mar)",
+                                                    *([] if same else ["Phone Example Clinic (by Sat 20 Mar)"])}
+
+
+def test_the_errand_isnt_asked_when_it_is_clear_or_there_is_nothing_left(store, phone):  # noqa: F811
+    second = chain(store, phone)
+    for todo in ("Phone Example Clinic", "Phone Example Clinic."):  # the same words: that one is moved
+        s, _ = session(errand(store, follows=second.name))
+        assert "Finished" in s.finish("needs_owner", "Phone them.", todo=todo, todo_by="2027-03-20").text
+    s, _ = session(errand(store))  # goes on from nothing
+    assert "Finished" in s.finish("needs_owner", "Phone them.", todo="Call the shop", todo_by="2027-03-20").text
+    Schedule(store).cancel(reminded(store)[0]["id"])
+    s, _ = session(errand(store, follows=second.name))
+    assert "Finished" in s.finish("needs_owner", "Phone them.", todo="Call the shop", todo_by="2027-03-20").text
+
+
+def test_of_several_reminders_the_one_most_like_it_is_replaced(store, phone):  # noqa: F811
+    second = chain(store, phone)
+    toaster = ended(store, {"outcome": "done", "summary": "Sent.", "todo": {"what": "Hand in the toaster", "by": "2027-03-20"}},
+                    NOW + timedelta(hours=2), follows=second.name)
+    tell(phone, toaster)
+    tell(phone, ended(store, {"outcome": "done", "summary": "Changed.", "todo": {
+        "what": "Phone the clinic", "by": "2027-03-18", "replaces": True}}, NOW + timedelta(hours=3), follows=toaster.name))
+    assert sorted(r["text"] for r in reminded(store)) == ["Hand in the toaster (by Sat 20 Mar)", "Phone the clinic (by Thu 18 Mar)"]
 
 
 def test_a_todo_without_a_last_day_goes_back(store):  # noqa: F811

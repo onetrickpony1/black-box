@@ -55,7 +55,8 @@ REFUSED = ("This site's check doesn't accept this browser, whoever ticks the box
            "own browser.")
 USE_CODE = ("Not asked: that is about a one-time code the owner has. Ask for it with ask_owner kind 'code', and you may type it in "
             "yourself: they needn't, and there is no live view with this question. If the page shows a code that they have to use in "
-            "their app, say just that: \"Enter the code in the picture in your app\".")
+            "their app, say just that: \"Enter the code in the picture in your app\". If you only want to know which way they log in, ask that "
+            "with kind 'choose' and the ways as choices.")
 NOT_IN_CHAT = ("Not asked: a password, a PIN they keep, card details or a captcha's answer are never given in the chat. At a sign-in "
                "that needs one use kind 'signin', at a captcha kind 'captcha'. If it is a one-time code, call it that.")
 BOX_FIRST = ("Not asked yet: click into the box for the code first, so that the question names the site it is on. In focus now: {}. If "
@@ -193,7 +194,7 @@ class Session:
         self.viewed = False  # whether the owner used the live view for the last question
         self.approvals = guard.Approvals(state.get("approvals"))
         self.finished = (self.folder / RESULT).exists()
-        self._nudged = self._put_first = self._just_look = self._told_whose = self._box_first = False
+        self._nudged = self._put_first = self._just_look = self._told_whose = self._box_first = self._replaces_asked = False
         self.code: codes.Given | None = None  # what they gave to the last question for one: only here, never on disk
         self.coded = bool(state.get("code"))  # whether one was asked for, for codes.forget
         self._codes: list[str] = []  # every one there was, taken out of all that is written
@@ -697,8 +698,10 @@ class Session:
         shown = question + (f" Or: {', '.join(others)}." if others else "")
         if kind == "code":  # said here and not by the model, so that a site that only looks like the right one can be noticed
             shown += f" The code goes to {codes.spoken(hosts)}, nowhere else."
-        if kind == "scan":
-            shown += f" It is on {codes.spoken(hosts)}. {scan.HOW}"
+        opens = None
+        if kind == "scan":  # the link is made before the picture goes, so that it can follow at once and the two texts fit
+            opens = self._app_link(shown_code.code, hosts)
+            shown += f" It is on {codes.spoken(hosts)}. {scan.LINKED if opens else scan.HOW}"
         write_json(self.folder / QUESTION, {"n": n, "kind": kind,
                                             "text": shown if kind in ("code", "scan") else question, "choices": choices,
                                             "alternatives": others, "until": until.isoformat(timespec="minutes"),
@@ -713,7 +716,7 @@ class Session:
                                        link=view.url if view else "")
                 if shown_code:
                     self._pictures += 1
-                    self._app_link(shown_code.code, hosts)
+                    self._send_link(opens)
             except Exception as exc:  # noqa: BLE001 - the errand goes on, and hears that nobody was asked
                 return self._unsent(n, kind, question, exc)
             began = self.clock()
@@ -772,48 +775,65 @@ class Session:
 
         def send(path: Path, new: qr.Code) -> bool:
             self._pictures += 1
-            words = f"A new code on {codes.spoken(hosts)}: the one before is over. Scan this one."
-            went = self._pictures <= scan.MOST and self.channel.post_image(path, f"🧭 {headed(self.label, words)}")
+            if self._pictures > scan.MOST:
+                return False
+            opens = self._app_link(new, hosts)
+            words = (f"A new code on {codes.spoken(hosts)}: the one before is over. "
+                     + ("Its link for this phone comes next." if opens else "Scan this one."))
+            went = self.channel.post_image(path, f"🧭 {headed(self.label, words)}")
             if went:
-                self._app_link(new, hosts)
+                self._send_link(opens)
             return went
         return scan.Shown(self.folder, self.desktop, code, _host, send), hosts, ""
 
-    def _app_link(self, code: qr.Code | None, hosts: list[str]) -> None:
-        """Sends the link that opens the DigiD app on their phone, after the picture of the code it is for, when all that digid.py
-        asks for is so. The picture has gone whatever happens here. Why there is no link is logged, without the page's words."""
+    def _app_link(self, code: qr.Code | None, hosts: list[str]) -> tuple[str, str] | None:
+        """What a DigiD login's code logs in to and the link that opens the app on their phone, when all that digid.py asks for is so.
+        The picture goes whatever happens here. Why there is no link is logged, without the page's words."""
         try:
-            if why := self._no_app_link(code, hosts):
-                self._log("app_link", {}, f"Not sent: {why}.")
-        except Exception as exc:  # noqa: BLE001 - the code itself has been sent
-            self._log("app_link", {}, f"Not sent: {type(exc).__name__}.")
+            name, to, why = self._offered(code, hosts)
+        except Exception as exc:  # noqa: BLE001 - the picture still goes
+            name, to, why = "", "", type(exc).__name__
+        if why:
+            self._log("app_link", {}, f"Not sent: {why}.")
+        return None if why else (name, to)
 
-    def _no_app_link(self, code: qr.Code | None, hosts: list[str]) -> str:
-        """Sends it, or says why not."""
+    def _offered(self, code: qr.Code | None, hosts: list[str]) -> tuple[str, str, str]:
+        """The name, the link, and why there is none."""
+        def none(why: str) -> tuple[str, str, str]:
+            return "", "", why
+
         if self.check:
-            return "a repeat check"
+            return none("a repeat check")
         if not digid.wanted():
-            return "off"
+            return none("off")
         if len(hosts) != 1 or not digid.on_site(self.desktop.url()):
-            return "other site"
+            return none("other site")
         if not code:
-            return "no QR code read"
+            return none("no QR code read")
         typed, now = self._typed_code, self.clock()
         if not typed or not self.code or typed[0] != hosts or not 0 <= now - typed[1] <= digid.WITHIN:
-            return "no recent code"
+            return none("no recent code")
         name, to, why = digid.offered(self.desktop, self.code.code)
         if why:
-            return why
+            return none(why)
         there = qr.find(self.desktop.picture(), *code.middle)  # the page may have gone on to another code meanwhile
         if not there or there.rows != code.rows:
-            return "page changed"
-        if to == self._linked:
-            return "the same link as before"
+            return none("page changed")
+        return none("the same link as before") if to == self._linked else (name, to, "")
+
+    def _send_link(self, opens: tuple[str, str] | None) -> None:
+        """Sends the link, right after the picture that says it comes."""
+        if not opens:
+            return
+        name, to = opens
         again, self._linked = bool(self._linked), to
-        if not self.channel.post_unkept(f"🧭 {headed(self.label, digid.message(name, to, again))}"):
-            return "the message didn't go"
-        self._log("app_link", {}, "Sent.")
-        return ""
+        try:
+            went = self.channel.post_unkept(f"🧭 {headed(self.label, digid.message(name, to, again))}")
+            if not went:
+                self.channel.post(f"🧭 {headed(self.label, 'The link could not be sent. ' + scan.PHOTOS)}")
+            self._log("app_link", {}, "Sent." if went else "Not sent: the message didn't go.")
+        except Exception as exc:  # noqa: BLE001 - the picture itself has been sent
+            self._log("app_link", {}, f"Not sent: {type(exc).__name__}.")
 
     def _unsent(self, n: int, kind: str, question: str, exc: Exception) -> Reply:
         """A question that couldn't be sent is over at once. What the owner said just then isn't its answer, but a message
@@ -997,8 +1017,8 @@ class Session:
         return committed(self.folder)
 
     def finish(self, outcome: str, summary: str, details: str = "", offer: str = "", offer_until: str = "",
-               todo: str = "", todo_by: str = "", todo_at_home: bool = False, todo_replaces: bool = False,
-               awaits: dict | None = None, check_for: str = "", check_until: str = "") -> Reply:
+               todo: str = "", todo_by: str = "", todo_at_home: bool = False, todo_replaces: bool | None = None,
+               awaits: dict | None = None, check_for: str = "", check_until: str = "", todo_open: str = "") -> Reply:
         if self.finished:
             return Reply("This errand has finished already. End your turn now.")
         outcome = outcome if outcome in OUTCOMES else "failed"
@@ -1023,7 +1043,7 @@ class Session:
             return Reply(f"Not finished: the summary is too long for the owner's phone ({len(summary)} "
                          f"characters). Finish again with one under {SUMMARY_CHARS}: only the result, with any reference "
                          "number, date, time and price. Put the rest in details.")
-        more, trouble = self._next(offer, offer_until, todo, todo_by, todo_at_home, todo_replaces)
+        more, trouble = self._next(offer, offer_until, todo, todo_by, todo_at_home, todo_replaces, todo_open)
         if trouble:
             return Reply(f"Not finished: {trouble}")
         if waiting := _awaits(awaits):
@@ -1081,9 +1101,10 @@ class Session:
         return not page or "".join(_words(seen)) in "".join(_words(page))
 
     def _next(self, offer: str, offer_until: str, todo: str, todo_by: str, at_home: bool,
-              replaces: bool) -> tuple[dict, str]:
+              replaces: bool | None, open_: str = "") -> tuple[dict, str]:
         """What comes after the errand, for next_step.py, and what is wrong with it."""
-        from .next_step import parse
+        from . import opening
+        from .next_step import parse, standing
 
         more: dict = {}
         offer = re.sub(r"\s*\(yes\s*/\s*no\)\s*$", "", " ".join(str(offer or "").split()), flags=re.IGNORECASE)
@@ -1099,8 +1120,20 @@ class Session:
             if len(todo) > TODO_CHARS or parse(todo_by) is None:
                 return {}, (f"todo is under {TODO_CHARS} characters, with its last day in todo_by as YYYY-MM-DD. Without "
                             "a last day, leave todo out and say it in the summary.")
+            hours = " ".join(str(open_ or "").split())
+            if hours.casefold() in ("", "none"):
+                hours = ""
+            elif opening.parse(hours) is None:
+                return {}, (f"todo_open is the days and hours like \"{opening.LIKE}\" (24-hour clock, English day names). Leave it out "
+                            "when the page gives none.")
+            left = [] if replaces is not None or self._replaces_asked else standing(self.run, todo, todo_by)
+            if left:  # once: only the errand can tell whether it is the same thing in other words
+                self._replaces_asked = True
+                return {}, ("an earlier errand of this one left the owner a reminder: "
+                            + "; ".join(f'"{text}"' for text in left) + ". Finish again with todo_replaces true when yours is the same "
+                            "thing or takes its place, so that they aren't reminded twice, or false when both are still to be done.")
             more["todo"] = {"what": todo, "by": str(todo_by).strip(), "at_home": bool(at_home),
-                            **({"replaces": True} if replaces else {})}
+                            **({"open": hours} if hours else {}), **({"replaces": True} if replaces else {})}
         return more, ""
 
 

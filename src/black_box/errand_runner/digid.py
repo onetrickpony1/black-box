@@ -18,7 +18,8 @@ owner, so these stand in for it, all checked here or in the session and none lef
 The link is a secret while it lasts. It is in the message to the owner and nowhere else on this side: no log, no file.
 
 The page is as one real login had it in December 2026: "Inloggen bij" with the organisation on the next line, and a code with an empty
-`lb` and the app's letters. The link is taken from public sources, and whether the app takes it isn't known yet.
+`lb` and the app's letters. The link is taken from public sources, and the app took it at that login. Once the owner has confirmed, the
+app opens the phone's own browser at digid.nl, which knows of no login and says to log in again; the errand's browser has gone on.
 """
 
 from __future__ import annotations
@@ -134,6 +135,5 @@ def offered(desktop, given: str) -> tuple[str, str, str]:
 
 
 def message(name: str, to: str, again: bool = False) -> str:
-    return ((("The link before this one is over. " if again else "") + f"On this phone only: <{to}> opens the DigiD app. You log in to "
-             f"\"{name}\". Opened this way the app doesn't ask you to compare the letters, so before you give your PIN, look whether it names "
-             f"\"{name}\" too. If it doesn't, stop there."))
+    return (("The link before this one is over. " if again else "") + f"On this phone: [open the DigiD app]({to}). Only go on if the app "
+            f"names \"{name}\". Your browser may then say that you have to log in again: ignore that, I carry on here.")
