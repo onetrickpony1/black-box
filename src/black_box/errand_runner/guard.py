@@ -373,10 +373,10 @@ def describe(probe: dict | None) -> str:
     return out
 
 
-def _is_captcha(probe: dict) -> bool:
+def is_captcha(probe: dict) -> bool:
     if probe.get("kind") == "iframe":
         return bool(CAPTCHA_FRAMES.search(_address(probe))) or \
-            bool(probe.get("inner")) and _is_captcha(probe["inner"])
+            bool(probe.get("inner")) and is_captcha(probe["inner"])
     fields = " ".join(str(probe.get(k) or "") for k in ("text", "aria", "label", "name", "id", "placeholder", "title"))
     return bool(CAPTCHA.search(fields)) or str(probe.get("name") or "").lower() == "captcha"
 
@@ -476,7 +476,7 @@ def judge_click(probe: dict | None, commits: bool, approved: bool, dry_run: bool
     if probe is None:
         return Verdict(False, "The page under the cursor couldn't be checked (it may still be loading). Wait a "
                               "moment and take a screenshot, then try again.")
-    if probe.get("kind") != "popup" and _is_captcha(probe):
+    if probe.get("kind") != "popup" and is_captcha(probe):
         return Verdict(False, "That is a captcha. Never solve one: ask_owner with kind 'captcha'.", owner="captcha")
     if _unread(probe):
         return Verdict(False, "Refused: nothing there can be read, so what a click would do isn't known. To close a list "
@@ -527,14 +527,14 @@ def judge_key(key: str, focus: dict | None, approved: bool, dry_run: bool) -> Ve
                               "BackSpace, Delete, the arrows, Home, End, Page_Up, Page_Down and ctrl+a.")
     if focus is None:
         return Verdict(False, "What has the focus couldn't be checked. Wait a moment and try again, or click instead.")
-    if _unread(focus) and not _is_captcha(focus):
+    if _unread(focus) and not is_captcha(focus):
         return Verdict(False, "Refused: what has the focus can't be read, so what this key would do isn't known. Click "
                               "into the box or on the button itself instead.")
-    while focus.get("inner") and not _is_captcha(focus) and not PAY_FRAMES.search(_address(focus)):
+    while focus.get("inner") and not is_captcha(focus) and not PAY_FRAMES.search(_address(focus)):
         focus = focus["inner"]
     target = focus
     ticks = focus.get("type") in ("checkbox", "radio") and focus.get("tag") == "input"
-    if ticks and key != "space" and not _is_captcha(focus) and _by_return(focus):
+    if ticks and key != "space" and not is_captcha(focus) and _by_return(focus):
         target = _by_return(focus)  # Enter sends the form from a tick box too
     elif focus.get("kind") == "element" and focus.get("tag") in ("input", "select") and \
             focus.get("type") not in ("submit", "button", "image", "checkbox", "radio"):
@@ -565,11 +565,11 @@ def code_box(focus: dict | None) -> bool:
     account or a captcha. When its own names don't settle it, what stands around it has to. In doubt it isn't."""
     frame = focus or {}
     while frame.get("kind") == "iframe":
-        if PAY_FRAMES.search(_address(frame)) or _is_captcha(frame) or not frame.get("inner"):
+        if PAY_FRAMES.search(_address(frame)) or is_captcha(frame) or not frame.get("inner"):
             return False
         frame = frame["inner"]
     kind = str(frame.get("type") or "text").lower()
-    if frame.get("kind") != "element" or frame.get("tag") != "input" or _is_captcha(frame) or \
+    if frame.get("kind") != "element" or frame.get("tag") != "input" or is_captcha(frame) or \
             kind not in ("text", "tel", "number", "search", "password"):
         return False
     purpose = str(frame.get("autocomplete") or "").lower().split()
@@ -656,7 +656,7 @@ def judge_type(text: str, focus: dict | None, code: str = "", why: str = "", app
         return Verdict(False, "The field with the focus couldn't be checked. Click into the field first.")
     if focus.get("kind") == "dialog":
         return Verdict(False, "A browser dialog is open: deal with it first.")
-    if focus.get("kind") == "iframe" and _is_captcha(focus):  # a typed space ticks its box
+    if focus.get("kind") == "iframe" and is_captcha(focus):  # a typed space ticks its box
         return Verdict(False, "That is a captcha. Never solve one: ask_owner with kind 'captcha'.", owner="captcha")
     frame = focus
     while frame.get("kind") == "iframe":
@@ -672,7 +672,7 @@ def judge_type(text: str, focus: dict | None, code: str = "", why: str = "", app
     whole, focus = focus, innermost(focus)
     if focus.get("kind") != "element":
         return Verdict(True)
-    if _is_captcha(focus):
+    if is_captcha(focus):
         return Verdict(False, "That is a captcha field. Never solve captchas: ask_owner with kind 'captcha'.",
                        owner="captcha")
     refused = _kept_for_owner(focus, text)

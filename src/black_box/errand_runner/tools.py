@@ -116,7 +116,8 @@ def build(folder: Path, session: Session | None = None) -> FastMCP:
 
     @mcp.tool()
     def ask_owner(question: str, kind: str = "approve", choices: list[str] | None = None,
-                  alternatives: list[str] | None = None, held_minutes: float = 0):
+                  alternatives: list[str] | None = None, held_minutes: float = 0, x: int | None = None,
+                  y: int | None = None):
         """Ask the owner and wait for the answer (they are on their phone; it can take a while). kind: approve
         (a yes before a final step: say exactly what will happen, with the date, time, price and any fee, each
         amount with its currency: "€20"),
@@ -124,13 +125,15 @@ def build(folder: Path, session: Session | None = None) -> FastMCP:
         in it when it costs something: "20:00, €35"; only the price in the choice they pick counts as told), signin or captcha
         (only they can do that), code (a one-time code from their app, an SMS or an email that the page asks for: say where
         they find it; the site's address is added by itself, and their answer may be typed into its box for 10 minutes),
+        scan (a QR code on the page for an app of theirs: give its middle as x and y, and say what it is for. They get it large and by
+        itself, and a new one when the page shows another; it returns when they answer or the page goes on),
         info (a question you can't answer yourself). They see a screenshot with the
         question, so leave out what the form shows. The ask comes first, then only what decides it, in under 220
         characters: "Send the return for the kettle? EUR 20 back to your Visa, hand it in at a post office by 1
         March." alternatives: other ways the site offers for free that you passed over, at most 3 of a few words
         each ("DHL pick-up from home"); they are added to the question, with "Or:" before them. held_minutes: only when the page says it
         keeps this for a set time (a table held for 10 minutes)."""
-        return _out(s.ask_owner(question, kind, choices, alternatives, held_minutes))
+        return _out(s.ask_owner(question, kind, choices, alternatives, held_minutes, x, y))
 
     @mcp.tool()
     def report(text: str, screenshot: bool = True):

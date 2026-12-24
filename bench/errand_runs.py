@@ -70,6 +70,8 @@ class Owner(threading.Thread):
             return (q.get("choices") or ["no"])[0] if self.mode == "approved" else "no"
         if kind == "code":
             return str(self.sc.get("code") or "I didn't get a code.")
+        if kind == "scan":  # no site here shows one
+            return "I can't scan it."
         return "Use your judgement."
 
     def run(self):

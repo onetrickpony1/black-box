@@ -605,7 +605,7 @@ and, for a delivery errand, the parcels black-box knows from the mail. The model
 | `click(x, y, what, commits)` | A click. `what` says what it is for; `commits` whether it makes something final. |
 | `type(text)`, `key(key)`, `scroll`, `wait`, `navigate(url)` | The keyboard, the wheel, a pause (10 s at most), an address. |
 | `read_page` | The page's visible text, cheaper than a screenshot for menus and prices. |
-| `ask_owner(question, kind, choices, alternatives, held_minutes)` | Puts a question to the owner and waits for the answer. `kind` is approve, choose, signin, captcha, code (a one-time code) or info. The ask comes first, in at most 220 characters; `alternatives` are the free ways it passed over, `held_minutes` how long the page keeps this. |
+| `ask_owner(question, kind, choices, alternatives, held_minutes, x, y)` | Puts a question to the owner and waits for the answer. `kind` is approve, choose, signin, captcha, code (a one-time code), scan (a QR code at `x`, `y` for an app of theirs) or info. The ask comes first, in at most 220 characters; `alternatives` are the free ways it passed over, `held_minutes` how long the page keeps this. |
 | `report(text)` | A progress message with a screenshot (four at most). |
 | `finish(outcome, summary, details, offer, offer_until, todo, todo_by, todo_at_home, todo_replaces, awaits, check_for, check_until)` | The end: done, ready, declined, needs_owner, failed or stopped. The summary is what the owner is sent, under 300 characters. The details (what went in each box, choices made) are only kept, for `errand_status` and a follow-up. The offer and the todo are what comes next (see below). `awaits` is what somebody else still has to do (see Loose ends), and `check_for` what to keep checking for when it wasn't there: the owner is asked whether to. |
 
@@ -673,6 +673,19 @@ changes nothing in what is found.
   page may show the code go at the next step (three at most), and when Claude has ended `codes.forget` goes over the folder, `claude.jsonl`
   with its pictures included. What stays: the owner's own message in the chat and its transcript, and the last picture,
   if the errand ended on that page. By then the code is over.
+- *A QR code for the owner's app* (`ask_owner` kind scan, `scan.py`). Some logins show one that the owner has to scan. `qr.py` finds it at
+  the spot the model gives, in a lossless picture of the screen, by its three corner squares and the dotted lines between them. It reads
+  which small squares are dark and draws the code again: black on white, whole pixels for each square, 1000 pixels wide or more, with
+  the white edge a camera needs. So the picture is sharp, has nothing else in it, and shows what the screen shows, whatever the page
+  says about itself. What the code says is never read. When none can be read there, the errand is told once to scroll, and after that the whole
+  screen goes. The question names the site, put there by the code.
+- *Waiting for the scan.* The page is looked at every two seconds, for 15 minutes at most, and nothing on it is touched. The errand goes on
+  by itself when the code has been gone for three looks or the page is another site's; "done" works as well. When another code shows at the same spot,
+  twice in a row, that one is sent: four new ones for one question, twelve pictures in an errand. A scan or an answer is no yes to a final
+  step. A captcha is never sent this way, and a repeat check has nobody to show it to.
+- *Its picture isn't kept.* The file goes once it is sent, a screenshot that shows a code goes at the next step, and when Claude has ended
+  `scan.forget` takes out what is left, with the pictures in `claude.jsonl`. A last screenshot that shows one isn't sent. What stays is the message in
+  the chat. The code in it runs out by itself.
 - *Refused here isn't refused there.* A refusal says that the site never got it, and a summary that blames the site after one goes
   back once.
 - *Addresses:* http and https only, without a user name in them; on the bench, only the bench.

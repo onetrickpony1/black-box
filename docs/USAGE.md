@@ -137,6 +137,9 @@ mouse and keyboard like a person.
   not only in what the model is told. It waits two hours for you, and asks once more if you were too late.
 - **A login code goes through the chat.** When a site asks for a one-time code from your app, an SMS or an email, the errand asks
   you for it, says which site it goes to, types it in and carries on. Only send one for a site you expect.
+- **A QR code to scan with an app comes to you as a picture**, with the name of the site. Scan it from another screen, or on the same phone save it
+  to Photos and press and hold the code, which some apps allow. You get a new one when it changes, and the errand carries on
+  by itself. Only scan one for a login you asked for.
 - **It never types a password, a PIN or a card number, and never solves a captcha.** It fills in the form, opens the
   page again in an ordinary browser that no program controls, and sends you a link to tick the box yourself.
 - **Signing in.** With `errand_signins = true` it starts with the sign-ins from your own Firefox (not email accounts, banks,

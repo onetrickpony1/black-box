@@ -16,11 +16,11 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import (
-    ANSWER, ANSWERS, BLOCKED, DESKTOP, MESSAGES, OUTCOMES, QUESTION, RESULT, RUN, STATE, STEPS, STOP, codes, committed, guard,
+    ANSWER, ANSWERS, BLOCKED, DESKTOP, MESSAGES, OUTCOMES, QUESTION, RESULT, RUN, STATE, STEPS, STOP, codes, committed, guard, qr, scan,
     is_check, read_json, write_json)
 from .channel import EXPIRES, Channel, headed, wait_answer
 
-KINDS = ("approve", "choose", "signin", "captcha", "info", "code")
+KINDS = ("approve", "choose", "signin", "captcha", "info", "code", "scan")
 QUESTION_CHARS = 220  # a question to the owner, whole: one that is longer goes back to be shortened
 ASK_BY = 120  # characters: where the question mark has to have come, so the ask is read first
 ALTERNATIVES = 3  # free ways passed over that are named with a question
@@ -155,7 +155,7 @@ def picked(text: str, choices: list[str]) -> str:
 def turned_down(text: str, kind: str, question: str, choices: list[str]) -> bool:
     """Whether an answer says no to what an errand asked. To a question for a fact a no is an answer like any other, and
     one of the choices may begin with a no itself ("No starter")."""
-    if kind in ("info", "code") or kind == "choose" and picked(text, choices):
+    if kind in ("info", "code", "scan") or kind == "choose" and picked(text, choices):
         return False
     return said_no(text, question)
 
@@ -198,6 +198,8 @@ class Session:
         self._codes: list[str] = []  # every one there was, taken out of all that is written
         self._shows_code: list[Path] = []
         self._code_at, self._code_shots = "", 0
+        self.scanned = bool(state.get("scan"))  # whether a QR code was shown to them: then none is left in the screenshots
+        self._pictures, self._unread = 0, False
         self._unsaid = False  # whether the last thing typed was refused here, so the site never got it
         self.lapsed = bool(state.get("lapsed"))  # whether the last question ran out with no answer
         self.dry_run = bool(self.run.get("dry_run"))
@@ -215,6 +217,7 @@ class Session:
                                          "asked": self.asked, "questions": self.questions, "heard": self.heard,
                                          "waited": round(self.waited), "passed_at": self.passed_at, "lapsed": self.lapsed,
                                          **({"code": True} if self.coded else {}),
+                                         **({"scan": True} if self.scanned else {}),
                                          "approvals": self.approvals.items})
 
     def _log(self, tool: str, args: dict, result: str, shot: Path | None = None, **extra) -> None:
@@ -282,6 +285,8 @@ class Session:
             self._shows_code.append(path)
         else:
             self._code_shots = 0
+            if self.scanned and scan.shows(path):
+                self._shows_code.append(path)
         return path
 
     def _drop_code_shots(self) -> None:
@@ -576,7 +581,8 @@ class Session:
     # the owner
 
     def ask_owner(self, question: str, kind: str = "approve", choices: list[str] | None = None,
-                  alternatives: list[str] | None = None, held_minutes: float = 0) -> Reply:
+                  alternatives: list[str] | None = None, held_minutes: float = 0, x: int | None = None,
+                  y: int | None = None) -> Reply:
         blocked = self._gate(counts=False)
         if blocked:
             return Reply(blocked)
@@ -609,7 +615,13 @@ class Session:
             return Reply(USE_CODE)
         if kind == "code" and guard.asks_for_kept(question):
             return Reply(NOT_IN_CHAT)
-        if kind == "code":
+        if kind == "scan" and self._pictures >= scan.MOST:
+            return Reply(scan.ENOUGH)
+        if kind == "scan" and guard.CAPTCHA.search(question):
+            return Reply(scan.CAPTCHA)
+        if kind == "scan" and (x is None or y is None):
+            return Reply(scan.WHERE)
+        if kind in ("code", "scan"):
             choices, others = [], []
         if kind == "choose" and len(choices) < 2:
             return Reply("kind 'choose' needs at least two choices.")
@@ -628,6 +640,11 @@ class Session:
             if not all(hosts):
                 return Reply(NO_ADDRESS + (YES_OVER if ended else ""))
             self.code, self.coded = None, True  # a new question for one: the last code is over, whatever they answer
+        shown_code = None
+        if kind == "scan":
+            shown_code, hosts, trouble = self._to_scan(x, y)
+            if trouble:
+                return Reply(trouble + (YES_OVER if ended else ""))
         if kind == "captcha" and self.asked.count("captcha") >= CAPTCHA_ASKS:
             self._log("ask_owner", {"question": question, "kind": kind}, REFUSED)
             return Reply(REFUSED)
@@ -659,8 +676,13 @@ class Session:
             return Reply(text)
         self.questions += 1
         n = self.questions
+        if kind == "scan":
+            self.scanned = True
+            scan.drop(self.folder)
         shot = self.shoot(settle=False)
         limit = float(self.run.get("answer_wait") or 1800)
+        if kind == "scan":
+            limit = min(limit, scan.WAIT)
         if view:
             limit = min(limit, VIEW_WAIT)
         if held_minutes and held_minutes > 0:
@@ -669,8 +691,10 @@ class Session:
         shown = question + (f" Or: {', '.join(others)}." if others else "")
         if kind == "code":  # said here and not by the model, so that a site that only looks like the right one can be noticed
             shown += f" The code goes to {codes.spoken(hosts)}, nowhere else."
+        if kind == "scan":
+            shown += f" It is on {codes.spoken(hosts)}. {scan.HOW}"
         write_json(self.folder / QUESTION, {"n": n, "kind": kind,
-                                            "text": shown if kind == "code" else question, "choices": choices,
+                                            "text": shown if kind in ("code", "scan") else question, "choices": choices,
                                             "alternatives": others, "until": until.isoformat(timespec="minutes"),
                                             "shot": shot.relative_to(self.folder).as_posix(),
                                             "asked": datetime.now().isoformat(timespec="seconds")})
@@ -679,25 +703,31 @@ class Session:
         try:
             try:
                 sid = self.channel.ask(self.folder, n, headed(self.label, shown), choices,
-                                       shot, expires=until,
+                                       shown_code.save() if shown_code else shot, expires=until,
                                        link=view.url if view else "")
+                if shown_code:
+                    self._pictures += 1
             except Exception as exc:  # noqa: BLE001 - the errand goes on, and hears that nobody was asked
                 return self._unsent(n, kind, question, exc)
             began = self.clock()
             if view:
                 view.lasts(limit)
             answer = wait_answer(self.folder, n, self.channel, sid, self.folder / STOP, limit, sleep=self.sleep,
-                                 **({"more": _while_busy(view)} if view else {}))
+                                 **({"more": _while_busy(view)} if view else {}),
+                                 **({"watch": shown_code.look} if shown_code else {}))
             self.waited += max(0.0, self.clock() - began)
         finally:  # however the wait ends: while the question stands, what the owner says is taken as its answer
             (self.folder / QUESTION).unlink(missing_ok=True)
             if view:
                 view.stop()
+            if shown_code:
+                shown_code.done()
         self.viewed = bool(view and view.used)
         last = read_json(self.folder / ANSWER) or {}
         if answer != "stop" and last.get("n") == n and str(last.get("answer", "")).strip():
             answer = str(last["answer"]).strip()  # "wait" sent right after "yes", while the question still stood
-        self.lapsed = not answer
+        over = shown_code.over if shown_code and not answer else ""
+        self.lapsed = not answer and not over
         if kind == "code":
             (self.folder / ANSWER).unlink(missing_ok=True)
             self._codes += [c for c in codes.maybe(answer) if c not in self._codes]
@@ -706,14 +736,33 @@ class Session:
         except Exception:  # noqa: BLE001 - the answer still counts; the stale one is refused when answered
             pass
         news = self._inbox()  # before the answer counts: a yes with a message beside it allows nothing
-        text = self._heard(kind, answer, question, choices, bool(news), hosts)
-        if ended and kind in ("info", "signin", "code"):
+        text = scan.OVER[over] + scan.NO_YES if over else self._heard(kind, answer, question, choices, bool(news), hosts)
+        if ended and kind in ("info", "signin", "code", "scan"):
             text += YES_OVER
         self._save()
         self._log("ask_owner", {"question": question, "kind": kind, "choices": choices,
                                 **({"alternatives": others} if others else {})}, text, shot,
-                  answer=answer)
-        return Reply(text + news)
+                  answer=answer or ("(none needed)" if over else ""))
+        return Reply(text + news, self.shoot() if kind == "scan" else None)
+
+    def _to_scan(self, x: int, y: int) -> tuple[scan.Shown | None, list[str], str]:
+        """The QR code at a spot on the page, the sites it is on, and why it can't be shown to the owner."""
+        probe = self.desktop.probe(x, y)
+        if guard.is_captcha(probe or {}):
+            return None, [], scan.CAPTCHA
+        hosts = self._hosts(probe)
+        if not hosts[0]:
+            return None, [], NO_ADDRESS
+        code = qr.find(self.desktop.picture(), x, y)
+        if not code and not self._unread:
+            self._unread = True  # once: then the whole screen goes, for a code of another kind
+            return None, [], scan.NOT_THERE.format(x, y)
+
+        def send(path: Path, new: qr.Code) -> bool:
+            self._pictures += 1
+            words = f"A new code on {codes.spoken(hosts)}: the one before is over. Scan this one."
+            return self._pictures <= scan.MOST and self.channel.post_image(path, f"🧭 {headed(self.label, words)}")
+        return scan.Shown(self.folder, self.desktop, code, _host, send), hosts, ""
 
     def _unsent(self, n: int, kind: str, question: str, exc: Exception) -> Reply:
         """A question that couldn't be sent is over at once. What the owner said just then isn't its answer, but a message
@@ -792,6 +841,8 @@ class Session:
             return "The owner couldn't get past the check. " + REFUSED
         if kind == "code":
             return self._heard_code(said, hosts or [])
+        if kind == "scan":
+            return scan.heard(said, said_no(said))
         if kind == "info":
             return f"The owner answered: {said}" + (". If that means they don't want this errand at all, call finish with "
                                                     "outcome 'declined'. Otherwise carry on." if said_no(said) else "")

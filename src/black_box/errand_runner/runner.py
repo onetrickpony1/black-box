@@ -23,7 +23,8 @@ from pathlib import Path
 
 from .. import claude_up, usage
 from . import (
-    DESKTOP, QUESTION, RESULT, RUN, STATE, STATUS, STOP, codes, committed, errands_root, guard, is_check, read_json, signins, write_json)
+    DESKTOP, QUESTION, RESULT, RUN, STATE, STATUS, STOP, codes, committed, errands_root, guard, is_check, read_json, scan, signins,
+    write_json)
 from .channel import headed
 from .handover import _steps, handover
 
@@ -73,8 +74,10 @@ How to work:
 - A one-time code is different: when a page asks for one from an app, an SMS or an email, call ask_owner(kind="code")
   and say where they find it ("What is the code in the SMS from Example Shop?"). Type what they answer into its box,
   whole, also when there is a small box for each character. If only a password will do, that is kind="signin".
-- When a page shows a code for the owner to enter in their app, that is something to show them, not a reason to stop:
-  ask_owner(kind="info") sends them the picture with the question.
+- When a page shows a QR code or another code for an app of the owner's, that is something to show them, not a reason to
+  stop. A QR code goes with ask_owner(kind="scan") at once, as it runs out soon; it comes back when the page goes on. Stay on
+  that page meanwhile. A code they have to enter in their app goes with ask_owner(kind="info"), which sends the picture too. If the
+  page also has a link or button that opens the app on this device, or another way in, say so in the question.
 - When a tool refuses to type or click something, that is black-box's own rule and the site never saw it: never say
   that the site rejected it.
 - The browser is often signed in as the owner. Use that only for this errand on its own site: never open their other
@@ -466,6 +469,9 @@ def run(folder: Path, desktop=None, claude=None, channel=None, model: str = "") 
         try:
             desktop.release()
             last_shot = desktop.screenshot(folder / "shots" / "final.jpg")
+            if scan.was_shown(folder) and scan.shows(last_shot):
+                last_shot.unlink()  # a login's code
+                last_shot = None
         except Exception:  # noqa: BLE001 - the summary still goes
             last_shot = None
     except _Done:

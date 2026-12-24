@@ -209,7 +209,10 @@ def _wiped(what, codes: list[str]):
 def forget(folder: Path) -> None:
     """Takes the codes out of an errand's folder, once nothing writes there any more. Which they were stands only in Claude's
     own stream, claude.jsonl. An errand that asked for none is left as it is."""
+    from . import scan
+
     folder = Path(folder)
+    scan.forget(folder)
     state = read_json(folder / STATE) or {}
     question = read_json(folder / QUESTION) or {}
     if not state.get("code") and question.get("kind") != KIND:

@@ -144,7 +144,7 @@ class LiveChannel(Channel):
             return ""
         options = " / ".join([*choices, "no"]) if choices else "yes / no"
         text = f"🧭 {text} I'll wait until {self._clock(expires)}."
-        if choices or (read_json(Path(folder) / QUESTION) or {}).get("kind") not in ("info", codes.KIND):
+        if choices or (read_json(Path(folder) / QUESTION) or {}).get("kind") not in ("info", codes.KIND, "scan"):
             text += f" ({options})"  # "Which size do you take?" isn't answered by a yes
         item = suggestions.add(store, "errand", text,
                                {"folder": str(folder), "n": n, "choices": choices},
@@ -214,10 +214,10 @@ register()
 
 
 def wait_answer(folder: Path, n: int, channel: Channel, sid: str, stop_file: Path, limit: float,
-                sleep=time.sleep, clock=time.monotonic, more=None) -> str:
+                sleep=time.sleep, clock=time.monotonic, more=None, watch=None) -> str:
     """The owner's answer to question n: their words, "no" when they said no or let it lapse, "" when it timed out,
     or "stop" when they stopped the errand. more says, when the time is up, how many seconds to go on for (the owner is
-    in the middle of it)."""
+    in the middle of it). watch is called each second and says whether there is nothing left to wait for."""
     end = clock() + limit
     while clock() < end or (extra := more() if more else 0):
         if clock() >= end:
@@ -233,6 +233,8 @@ def wait_answer(folder: Path, n: int, channel: Channel, sid: str, stop_file: Pat
                 return "no"
             if state == "gone":
                 return ""
+        if watch and watch():
+            return ""
         sleep(1.0)
     return ""
 
