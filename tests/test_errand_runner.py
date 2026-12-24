@@ -2135,23 +2135,64 @@ def everything(folder):
 
 
 @pytest.mark.parametrize("said, code", [
-    ("Koppelcode: HWTR", "HWTR"), ("koppelcode: hwtr", "hwtr"), ("it's 482 913", "482913"), ("123-456", "123456"),
+    ("Koppelcode: HWTR", "HWTR"), ("koppelcode: hwtr", "HWTR"), ("it's 482 913", "482913"), ("123-456", "123456"),
     ("G-482913", "482913"), ("HWTR", "HWTR"), ("H W T R", "HWTR"), ("482913 👍", "482913"), ("the code is 4829", "4829"),
     ("AB12-CD34", "AB12CD34"), ("The IKEA code is 482913", "482913"), ("one-time password: 482913", "482913"),
     ("Your Example code is 482913. Never share it. Valid for 10 minutes.", "482913"),
     ("no", ""), ("yes", ""), ("it expired", ""), ("send a new one", ""), ("wait", ""), ("EXPIRED", ""), ("ITS LATE", ""),
-    ("482913 or 571204", ""), ("482913 didn't work", ""), ("not 482913", ""), ("no, 482913", ""), ("hwtr", ""),
+    ("482913 or 571204", ""), ("482913 didn't work", ""), ("not 482913", ""), ("no, 482913", ""), ("hwtr", "HWTR"),
     ("the old code was 482913", ""), ("at 16:05", ""), ("I'm back at 1930", ""), ("24-12-2026", ""), ("10min", ""),
     ("482", ""), ("0612345678", ""), ("my card is 4829", ""), ("password is hunter22", ""), ("€4829", "")])
 def test_the_code_is_found_in_an_ordinary_answer_or_not_at_all(said, code):
     assert codes.find(said) == code
 
 
+@pytest.mark.parametrize("said, code", [
+    ("Hwtr", "HWTR"), ("Hwtr.", "HWTR"), ("ok hwtr", "HWTR"), ("Ok, hwtr", "HWTR"), ("koppelcode hwtr", "HWTR"), ("h w t r", "HWTR"),
+    ("H w t r", "HWTR"), ("it's Hwtr", "HWTR"), ("hwtr 👍", "HWTR"), ("Koppelcode: Hate", "HATE"), ("code: aB12cD", "aB12cD"),
+    ("hate", ""), ("Hate", ""), ("ok hate", ""), ("Later", ""), ("type", ""), ("hmmm", ""), ("Hmmm", ""), ("ok hmmmm", ""), ("pfff", ""),
+    ("pfft", ""), ("grrr", ""), ("brrr", ""), ("psst", ""), ("shhh", ""), ("mmmm", ""), ("xxxx", ""), ("thnx", ""), ("Nvmd", ""), ("ok thnx", ""),
+    ("tsks", ""), ("hwt", ""), ("I think hwtr maybe", ""), ("no hwtr", ""), ("not hwtr", ""), ("hwtr or bcdf", "")])
+def test_letters_a_phone_wrote_its_own_way_are_a_code_only_when_they_cant_be_a_word(said, code):
+    assert codes.find(said) == code
+
+
+@pytest.mark.parametrize("said, typed, goes", [("Hwtr", "hwtr", "HWTR"), ("code: hwtr", "tr", "TR"), ("code: aB12cD", "ab12cd", "aB12cD")])
+def test_a_code_is_typed_the_way_it_is_written(store, said, typed, goes):
+    s, d, _ = coded(store, said=said)
+    s.type_text(typed)
+    assert d.done == [("type", goes)] and said not in everything(s.folder)
+
+
+@pytest.mark.parametrize("kind", ["code", "scan"])
+@pytest.mark.parametrize("said", ["yes", "👍", "ok", "Yes!"])
+def test_a_stray_yes_is_no_answer_where_a_code_is_wanted(store, monkeypatch, kind, said):
+    from black_box import taps
+    from black_box.errand_runner.channel import LiveChannel, wait_answer
+
+    folder = errand(store)
+    (folder / QUESTION).write_text(json.dumps({"n": 1, "kind": kind, "text": ASK}))
+    monkeypatch.setattr(chat, "is_running", lambda f: True)
+    sent = []
+    monkeypatch.setattr(taps, "post", lambda exe, text, picture=None: sent.append(taps._asking.get()))
+    live = LiveChannel(store.root, send=lambda text: sent.append(taps._asking.get()) or True)
+    sid = live.ask(folder, 1, ASK, [], None, datetime.now() + timedelta(minutes=10))
+    assert sent == [None]  # no buttons under it
+    assert "still waits" in chat.answer(store, said)
+    assert "still waits" in suggestions.answer(store, sid, True)["done"]
+    assert not (folder / ANSWER).exists() and (folder / QUESTION).exists()
+    ended = []
+    assert wait_answer(folder, 1, live, sid, folder / STOP, 9, sleep=lambda s: None, watch=lambda: ended.append(1) or len(ended) > 3) == ""
+    assert len(ended) == 4  # that yes didn't end the wait: the page did
+    chat.answer(store, "Koppelcode: HWTR" if kind == "code" else "done")
+    assert json.loads((folder / ANSWER).read_text())["answer"] in ("Koppelcode: HWTR", "done")
+
+
 @pytest.mark.parametrize("typed", ["HWTR", "hwtr", "HW TR", "H", "TR"])
 def test_a_code_the_owner_gives_is_typed_into_its_box(store, typed):
     s, d, heard = coded(store)
     assert 'You may type "HWTR"' in heard
-    assert s.type_text(typed).text.startswith("Typed") and d.done == [("type", typed.replace(" ", ""))]
+    assert s.type_text(typed).text.startswith("Typed") and d.done == [("type", typed.replace(" ", "").upper())]
 
 
 @pytest.mark.parametrize("on, filled", [(True, ()), (False, ()), (True, (0, 2))])

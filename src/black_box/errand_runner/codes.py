@@ -26,6 +26,12 @@ SHORTEST, LONGEST, MOST_DIGITS = 4, 10, 8  # three digits are a card's, nine and
 NO_CODE = {"nope", "wait", "stop", "help", "done", "sent", "later", "okay", "sorry", "none", "code", "codes", "expired", "again",
            "cancel", "nothing", "resend", "what", "which", "where", "send", "new", "nee", "wacht", "klaar", "verlopen", "nieuw",
            "nieuwe", "geen", "niks", "opnieuw", "straks", "sms", "pin", "otp", "app", "here", "this", "that", "please", "thanks"}
+# what is written without vowels and is no code either, when it isn't in capitals; and any one letter over and over
+CHATTER = {"psst", "pssst", "pfft", "thnx", "thks", "thnks", "tnks", "nvmd", "srry", "plss", "plzz", "tmrw", "tmrrw", "grtz", "grts", "grtjs",
+           "bdnkt", "dnkj", "gwnn", "wtff", "msgs", "https", "html", "strks", "mssn", "mssch", "msschn", "wrsch", "grrrr", "brrrr", "wdnt",
+           "dwbh", "pswd", "nmbr"}
+_NOISE = re.compile(r"([a-z])\1*|h+m+|p+f+t*|g+r+|b+r+|p+s+t*|s+h+|t+s+k+s?|m+h+m*|k+r+", re.IGNORECASE)
+_FIRST = re.compile(r"\W*(?:ok(?:ay|é|e)?|yes|yep|sure|ja|got it|this|these|dit)\W*(?:it'?s|its)?\W*", re.IGNORECASE)  # "ok hwtr"
 # the words right before a code: "Koppelcode: HWTR", "it's 482 913", "use AB12CD"
 _LEAD = re.compile(r"(?:\bcode\w*|\w+code|\botp|\bpin|\bit'?s|\bits|\bis|\buse|\benter|\btype|\bhere|\bhier|\bgebruik|[:=])"
                    r"(?: (?:is|it is|for you|you go))?\W{0,3}$", re.IGNORECASE)
@@ -56,6 +62,11 @@ def _joined(run: str) -> str:
     return code
 
 
+def _no_word(text: str) -> bool:
+    """Whether letters can't be a word or a sound someone writes: "hwtr", but not "hmmm" or "thnx"."""
+    return not re.search(r"[aeiouy]", text, re.IGNORECASE) and text.casefold() not in CHATTER and not _NOISE.fullmatch(text)
+
+
 def _found(text: str) -> list[tuple[str, bool, bool]]:
     """What may be a code in a text, as (code, whether it stands after a word that says so, whether after a "code")."""
     out = []
@@ -68,8 +79,10 @@ def _found(text: str) -> list[tuple[str, bool, bool]]:
         led = alone or label or bool(_LEAD.search(before))
         if code.isdigit():
             ok = led or len(code) > 4 or bool(re.search(r"code|\botp\b|\bpin\b", text, re.IGNORECASE))
-        elif code.isalpha() and not code.isupper():  # "hwtr": only where nothing else can be meant
-            ok = bool(re.search(r"(?:code\w*|\botp|\bpin)\s?[:=]\s?$", before, re.IGNORECASE))
+        elif code.isalpha() and not code.isupper():  # "hwtr", "Hwtr" as a phone writes it: a word only where nothing else can be meant
+            ok = bool(re.search(r"(?:code\w*|\botp|\bpin)\s?[:=]\s?$", before, re.IGNORECASE)) or \
+                _no_word(code) and (led or bool(_FIRST.fullmatch(before)))
+            code = code.upper()  # how such codes are shown
         elif code.isalpha():
             ok = alone or label or led and not text.isupper()  # "ITS LATE"
         else:
@@ -101,6 +114,12 @@ def part_of(text: str, code: str) -> bool:
     """Whether a text is the code, or a piece of it for one of several boxes, and nothing else."""
     text = bare(text).casefold()
     return bool(text and code) and text in code.casefold()
+
+
+def as_given(text: str, code: str) -> str:
+    """A piece of the code as it is written in the code itself: "hwtr" of "HWTR" is "HWTR"."""
+    at = code.casefold().find(bare(text).casefold())
+    return code[at:at + len(bare(text))] if at >= 0 else bare(text)
 
 
 def _pattern(code: str) -> re.Pattern:

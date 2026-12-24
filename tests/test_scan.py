@@ -134,6 +134,60 @@ def test_a_code_that_is_scaled_tight_or_light_on_dark_is_read_too(change):
     assert qr.find(screen(picture), 400 + picture.width // 2, 260 + picture.height // 2).rows == code
 
 
+def on_a_page(code, side, paper, margin, at=0.0, logo=0):
+    """The code `side` pixels wide in a white block with round corners, that far from the edge, on a page with words and
+    pictures right beside it. at: part of a pixel that it is off by."""
+    whole = int(side + 2 * margin) + 3
+    large = Image.new("RGB", (whole * 4, whole * 4), paper)
+    end = round((at + side + 2 * margin) * 4)
+    ImageDraw.Draw(large).rounded_rectangle((round(at * 4), round(at * 4), end, end), radius=4 * min(margin, 8), fill="white")
+    large.paste(drawn(code, 8, quiet=0).resize((round(side * 4),) * 2, Image.Resampling.NEAREST), (round((margin + at) * 4),) * 2)
+    page = Image.new("RGB", (1024, 768), paper)
+    page.paste(large.resize((whole, whole), Image.Resampling.BOX), (400, 300))
+    draw = ImageDraw.Draw(page)
+    for y in range(280, 300 + whole, 13):
+        draw.text((403 + whole, y), "Scan the code with your app", fill="#888")
+        draw.text((250, y), "Wait here for the app", fill="#888")
+    for x in range(400, 400 + whole, 40):
+        draw.rectangle((x, 286, x + 25, 297), fill="#3a6ea5")
+        draw.rectangle((x, 303 + whole, x + 25, 314 + whole), fill="#3a6ea5")
+    if logo:
+        middle = 400 + whole // 2, 300 + whole // 2
+        draw.rectangle((middle[0] - logo // 2, middle[1] - logo // 2, middle[0] + logo // 2, middle[1] + logo // 2), fill="#3a6ea5")
+    return page, (400 + whole // 2, 300 + whole // 2)
+
+
+@pytest.mark.parametrize("paper", ["#282828", "black", "white", "#1c2b3a", "#777777"])
+@pytest.mark.parametrize("margin", [0, 2, 4, 6, 8, 16])
+def test_a_code_is_found_on_a_page_of_any_colour_that_comes_close_to_it(paper, margin):
+    code = rows(60, 41)
+    for side, at in ((150, 0), (163.4, 0.3), (196, 0), (221.7, 0.6), (300, 0.5)):
+        page, middle = on_a_page(code, side, paper, margin, at)
+        assert qr.find(page, *middle).rows == code, (side, at)
+        assert qr.anywhere(page).rows == code and qr.anywhere(page, rows(61, 41)) is None
+
+
+def test_a_logo_in_the_middle_doesnt_hide_the_code():
+    code = rows(60, 41)
+    found = qr.find(*(lambda page, middle: (page, *middle))(*on_a_page(code, 196, "#282828", 4, logo=44)))
+    wrong = {(r, c) for r in range(41) for c in range(41) if found.rows[r][c] != code[r][c]}
+    assert wrong and all(14 < r < 27 and 14 < c < 27 for r, c in wrong)
+
+
+def test_a_screenshot_of_a_dark_page_shows_its_code_too(tmp_path):
+    page, _ = on_a_page(rows(60, 41), 196, "#282828", 4)
+    page.save(tmp_path / "a.jpg", quality=70)
+    assert scan.shows(tmp_path / "a.jpg")
+
+
+def test_a_photo_on_the_page_neither_hides_a_code_nor_keeps_the_look_busy():
+    page, _ = on_a_page(rows(60, 41), 196, "#282828", 4)
+    page.paste(Image.effect_noise((240, 760), 200).convert("RGB"), (0, 0))
+    began = time.process_time()
+    assert qr.shows(page) and not qr.shows(Image.effect_noise((1024, 768), 200))
+    assert time.process_time() - began < 2
+
+
 def test_the_picture_for_the_owner_is_the_code_alone_large_with_its_white_edge():
     code = rows(4)
     page = screen(drawn(code))
@@ -316,20 +370,25 @@ def test_in_the_chat_it_is_no_yes_or_no_question(store, monkeypatch):
 # in a real browser
 
 @pytest.mark.skipif(not os.environ.get("BLACK_BOX_REAL") or bool(a11y.missing()), reason="needs BLACK_BOX_REAL=1, KWin and Firefox")
-def test_a_real_page_that_changes_its_code_and_then_goes_on(store, tmp_path):
+@pytest.mark.parametrize("paper, block", [
+    ("background:white", "border:1px solid #888;padding:10px"),
+    ("background:#282828;color:#eee", "background:white;border-radius:6px;padding:2px"),
+    ("background:#282828;color:#eee", "")])
+def test_a_real_page_that_changes_its_code_and_then_goes_on(store, tmp_path, paper, block):
     import base64
 
     def inline(code, side):
         raw = BytesIO()
-        drawn(code, side // (len(code) + 8)).save(raw, "PNG")
+        edge = 0 if "282828" in paper else 4
+        drawn(code, side // (len(code) + 2 * edge), edge).save(raw, "PNG")
         return "data:image/png;base64," + base64.b64encode(raw.getvalue()).decode()
 
     first, second = rows(41, 41), rows(42, 41)
-    page = f"""<!doctype html><title>Example Bistro</title><body style="font:18px sans-serif"><h1>Scan the code</h1>
-<p>Open the app and scan this.</p><div style="border:1px solid #888;padding:10px;display:inline-block"><img id=c width=196 height=196
+    page = f"""<!doctype html><title>Example Bistro</title><body style="font:18px sans-serif;PAPER"><h1>Scan the code</h1>
+<p>Open the app and scan this.</p><div style="BLOCK;display:inline-block;line-height:0"><img id=c width=196 height=196
 src="{inline(first, 196)}"></div><p>Waiting for your app</p><script>
 setTimeout(() => {{ document.getElementById('c').src = "{inline(second, 196)}" }}, 9000);
-setTimeout(() => {{ document.body.innerHTML = '<h1>Signed in</h1>' }}, 20000)</script>"""
+setTimeout(() => {{ document.body.innerHTML = '<h1>Signed in</h1>' }}, 20000)</script>""".replace("PAPER", paper).replace("BLOCK", block or "margin:0")
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):

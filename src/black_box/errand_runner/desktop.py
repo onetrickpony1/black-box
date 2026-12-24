@@ -231,8 +231,13 @@ function place(e) {
   for (let p = up(e), i = 0; p && i < 6 && row.length < 3; p = up(p), i++) {
     row = [...p.querySelectorAll('input')].filter(c => line(c) && c.getBoundingClientRect().width > 0);
   }
-  const small = c => c.maxLength === 1 || (c.maxLength < 0 || c.maxLength > 9) && c.getBoundingClientRect().width <= 80;
-  return row.length > 3 && row.length < 11 && row.includes(e) && row.every(small) ? [row.indexOf(e) + 1, row.length] : null;
+  if (row.length < 4 || row.length > 10 || !row.includes(e)) return null;
+  // without a limit of one character they have to be alike: on one line, as wide, and named the same but for a number.
+  // The boxes of a date or an address aren't
+  const at = c => c.getBoundingClientRect(), called = c => (c.name || c.id).replace(/\d+/g, '');
+  const alike = c => (c.maxLength < 0 || c.maxLength > 9) && at(c).width <= 120 && Math.abs(at(c).width - at(e).width) < 3 &&
+    Math.abs(at(c).top - at(e).top) < 3 && called(c) === called(e);
+  return row.every(c => c.maxLength === 1) || row.every(alike) ? [row.indexOf(e) + 1, row.length] : null;
 }
 // the words around a box, from as near as there are some
 function around(e) {

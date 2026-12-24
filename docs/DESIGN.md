@@ -653,7 +653,8 @@ changes nothing in what is found.
   captcha (a checkbox or a frame) is never clicked. Sign-in walls and captchas go to the owner (`ask_owner` kind signin
   or captcha). A box for a one-time code takes only the code they gave for it, as follows.
 - *A one-time code* isn't a password: it works once and for minutes, and the owner hands it over for this. `ask_owner` with kind
-  code asks for it in the chat. `codes.py` finds it in the answer ("Koppelcode: HWTR", "it's 482 913", "G-482913"). When it
+  code asks for it in the chat. `codes.py` finds it in the answer ("Koppelcode: HWTR", "it's 482 913", "G-482913"). Letters
+  alone count in lower case, as phones write them ("Hwtr"), when they can't be a word, and are typed in capitals. When it
   isn't clear which part is the code, or the answer is something else ("it expired"), it allows nothing. The errand may then type that
   code, whole or a piece of it, for 10 minutes and three times over, until it asks for another one. A code from a page, an email,
   the request or a message is refused, and so are an info question that asks for one and a code question that asks for a password or a card.
@@ -662,11 +663,13 @@ changes nothing in what is found.
   captcha never are one, whatever the box is marked as, nor is anything in a payment frame. A box that hides what is typed counts
   only when it is named for a one-time code. In doubt it isn't one. Return and the buttons are judged as ever, and where the
   form's button pays or cancels, or the page names an amount, typing the code itself needs a yes, since such boxes often send themselves.
+- *A bare yes or 👍* to a question for a code, or under a QR code, isn't passed on (`channel.still_waits`): the errand goes on waiting. These
+  questions have no buttons (`taps.TAPPABLE` leaves out what an errand asks).
 - *Which site.* The code is for the host (with its port) the page was on when the owner was asked, and the question ends with it, put
   there by the code and not by the model: "The code goes to bistro.example, nowhere else." After a redirect to another host the errand
   has to ask again. For a box in another site's frame both hosts are named, and both have to be the same. The errand clicks into the
   box before it asks, so it is known that the code can go in.
-- *A row of small boxes*, one for each character: the session types one, looks where the focus went, and presses Tab when the page
+- *A row of small boxes*, one for each character (four to ten that take one each, or that are alike, on one line and at most 120 pixels wide): the session types one, looks where the focus went, and presses Tab when the page
   didn't move on. It stops as soon as the focus is anywhere but in the next box for the code on the same site.
 - *The code isn't kept.* It is in the tools server's memory only, so a restarted session asks again. What is written down has "[code]" for
   it: steps, state, result, what the owner is sent. `answer.json` goes as soon as it is read, pictures taken while the
@@ -674,7 +677,7 @@ changes nothing in what is found.
   with its pictures included. What stays: the owner's own message in the chat and its transcript, and the last picture,
   if the errand ended on that page. By then the code is over.
 - *A QR code for the owner's app* (`ask_owner` kind scan, `scan.py`). Some logins show one that the owner has to scan. `qr.py` finds it at
-  the spot the model gives, in a lossless picture of the screen, by its three corner squares and the dotted lines between them. It reads
+  the spot the model gives, in a lossless picture of the screen, by its three corner squares and the dotted lines between them, not by an empty edge, so a dark page may come right up to it. It reads
   which small squares are dark and draws the code again: black on white, whole pixels for each square, 1000 pixels wide or more, with
   the white edge a camera needs. So the picture is sharp, has nothing else in it, and shows what the screen shows, whatever the page
   says about itself. What the code says is never read. When none can be read there, the errand is told once to scroll, and after that the whole

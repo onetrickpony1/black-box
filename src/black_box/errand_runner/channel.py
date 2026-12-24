@@ -203,6 +203,19 @@ class LiveChannel(Channel):
 
 # the chat side: answer_suggestion's yes
 
+def still_waits(question: dict, answer: str) -> str:
+    """What to say to a bare yes or 👍 where it answers nothing, so the errand goes on waiting, or "". A question for a code
+    needs the code, and a QR code is watched on the page itself."""
+    from .session import plain_yes
+
+    if question.get("kind") not in (codes.KIND, "scan") or not plain_yes(answer):
+        return ""
+    return ("Not passed on, and the errand still waits: it needs the code itself. When they send it, call errand_answer with it."
+            if question["kind"] == codes.KIND else
+            "Not passed on, and the errand still waits: it sees by itself when the code is scanned. If they say that it is done, "
+            "or that it doesn't work, call errand_answer with that.")
+
+
 def _errand_yes(store, item: dict, now: datetime, have_calendar: bool) -> dict:
     data = item.get("data") or {}
     folder = Path(str(data.get("folder", "")))
@@ -213,6 +226,8 @@ def _errand_yes(store, item: dict, now: datetime, have_calendar: bool) -> dict:
         return {"done": "Nothing was done: that question had closed. When the errand has ended because nobody answered, "
                         "call follow_up_errand now to take it up again: it asks once more before its last step. Else "
                         "see errand_status."}
+    if waits := still_waits(question, "yes"):
+        return {"done": waits}
     write_json(folder / ANSWER, {"n": data.get("n"), "answer": "yes", "at": now.isoformat(timespec="seconds")})
     return {"done": "The errand has the yes and carries on.", "say": ON_IT}
 

@@ -12,7 +12,7 @@ import json
 
 from . import ANSWER, MESSAGES, QUESTION, RESULT, RUN, STATUS, STEPS, STOP, codes, committed, is_check, read_json, write_json
 from . import next_step
-from .channel import ON_IT  # and registers the "errand" suggestion action
+from .channel import ON_IT, still_waits  # and registers the "errand" suggestion action
 from .runner import launch, prepare
 
 PARCEL_WORDS = re.compile(r"parcel|package|deliver|courier|tracking|shipment|dhl|ups|fedex|dpd|gls|post", re.IGNORECASE)
@@ -362,6 +362,8 @@ def answer(store, text: str, which: str = "") -> str:
     question = read_json(folder / QUESTION)
     if not question:
         raise ErrandError(f"\"{name_of(folder)}\" isn't waiting for an answer: use tell_errand to pass this on")
+    if waits := still_waits(question, text):
+        return waits
     write_json(folder / ANSWER, {"n": question.get("n"), "answer": text,
                                  "at": datetime.now().isoformat(timespec="seconds")})
     _settle(store, folder, question.get("n"), _state(text, question))

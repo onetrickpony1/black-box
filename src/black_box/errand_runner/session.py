@@ -446,7 +446,7 @@ class Session:
     def _type_code(self, text: str, focus: dict, verdict, verdicts: dict) -> str:
         """Types the owner's code, or the piece of it that was given. In a row of boxes for one character each it looks after
         every one where the focus went, and goes on to the next box itself when the page doesn't."""
-        text, box = codes.bare(text), guard.innermost(focus)
+        text, box = codes.as_given(text, self.code.code), guard.innermost(focus)
         place = box.get("place")
         if place and place[1] - place[0] + 1 < len(text):
             verdicts["refused"] = True

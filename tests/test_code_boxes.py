@@ -35,7 +35,15 @@ def row(when, limit="maxlength=1", more=""):
 
 ALL_AT_ONCE = "if (i === 3 && all.every(e => e.value)) e.form.submit()"
 ONE = HEAD + "<form method=post action=/in><label>Koppelcode <input name=c maxlength=4></label><button>Next</button></form>"
-PAGES = {"/at-once": row(0), "/later": row(120), "/never": row(-1), "/no-limit": row(0, ""), "/sends-itself": row(0, more=ALL_AT_ONCE),
+WIDE = row(0, "").replace("width:40px", "width:83px;box-sizing:border-box")  # no limit, and no longer small
+FIELDS = "<!doctype html><title>Example Bistro</title><h1>We sent a code</h1><form>{}</form>"
+SHORT = "<input {} style='width:{}px;box-sizing:border-box'> "
+DATE = FIELDS.format("".join(SHORT.format(f"name={n}", 83) for n in ("day", "month", "year", "hour", "minute")))
+ADDRESS = FIELDS.format("".join(SHORT.format(f"name=line{i}", w) for i, w in enumerate((118, 60, 40, 90))))
+BELOW = FIELDS.format("".join(SHORT.format(f"name=guest_{i}", 110) + "<br>" for i in range(4)))
+LARGE = FIELDS.format("".join(SHORT.format(f"name=guest_{i}", 130) for i in range(4)))
+THREE = FIELDS.format("".join(SHORT.format(f"name=part_{i}", 83) for i in range(3)))
+PAGES = {"/wide": WIDE, "/date": DATE, "/address": ADDRESS, "/below": BELOW, "/large": LARGE, "/three": THREE, "/at-once": row(0), "/later": row(120), "/never": row(-1), "/no-limit": row(0, ""), "/sends-itself": row(0, more=ALL_AT_ONCE),
          "/one": ONE, "/framed": HEAD + "<iframe src='http://localhost:PORT/at-once' width=700 height=400></iframe>",
          "/password": HEAD + "<form><label>Password <input type=password name=password autocomplete=one-time-code></label></form>"}
 
@@ -84,7 +92,7 @@ def click_first(s, d):
     raise AssertionError("no box on the page")
 
 
-@pytest.mark.parametrize("page", ["/at-once", "/later", "/never", "/no-limit", "/sends-itself", "/one", "/framed"])
+@pytest.mark.parametrize("page", ["/at-once", "/later", "/never", "/no-limit", "/wide", "/sends-itself", "/one", "/framed"])
 def test_a_code_the_owner_gave_goes_into_the_boxes(tmp_path, desktop, page):
     d = desktop
     d.posts.clear()
@@ -107,6 +115,16 @@ def test_a_code_the_owner_gave_goes_into_the_boxes(tmp_path, desktop, page):
         time.sleep(0.1)
     assert ["".join(v) for v in d.posts[-1].values()] in (list("HWTR"), ["HWTR"])
     assert "HWTR" not in (tmp_path / STEPS).read_text()
+
+
+@pytest.mark.parametrize("page, at", [
+    ("/wide", [1, 4]), ("/at-once", [1, 4]), ("/date", None), ("/address", None), ("/below", None), ("/large", None), ("/three", None)])
+def test_only_boxes_that_are_alike_and_on_one_line_are_a_row_for_a_code(desktop, page, at):
+    desktop.navigate(desktop.site + page)
+    desktop.settle()
+    desktop.key("Tab")
+    box = guard.innermost(desktop.focus())
+    assert box["tag"] == "input" and box.get("place") == at
 
 
 def test_a_password_box_stays_shut_whatever_it_says_it_is(tmp_path, desktop):
