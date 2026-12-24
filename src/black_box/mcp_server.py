@@ -722,7 +722,8 @@ def build(root: Path) -> FastMCP:
         cancelling, signing up). It has the owner's name, email, phone numbers and address already, and knows where they
         are: don't look those up. It runs by itself, out of sight, and outlives this conversation; its questions and
         result arrive here by themselves, so don't explain that.
-        request: the errand in the owner's words, with the business's name and the place. context: what you know that
+        request: the errand in the owner's words, with the business's name and the place. Never add how a site's login or form
+        works: the errand sees the page, you don't. context: what you know that
         helps and the site can't tell it: tracking or order numbers, free times from the calendar, preferences ("not
         before 19:00"), a text you wrote for them. Never passwords or card numbers. start_url: the site's address if you
         know it. dry_run: true when they only want to know something ("see if...", "check whether...", "but don't book"):
@@ -769,7 +770,8 @@ def build(root: Path) -> FastMCP:
         """Go on from an errand that has ended, instead of starting over: "again" or "try again" (message "again"),
         "go on and enter my number", "now book the 20:00 it found", "yes, but 8pm" to what it offered at the end, or an
         answer to a question that had run out. A plain yes to its last message goes through answer_suggestion. The new
-        run knows everything the last one did and saw, and asks again before anything final. errand: the ended one's name
+        run knows everything the last one did and saw, and asks again before anything final. message: what the owner wants, in
+        their words. Never add how a site's login or form works: the errand sees the page, you don't. errand: the ended one's name
         (default: the last to end). dry_run: false when the owner now wants it done for real ("book it"); left out, one
         that only looked still only looks."""
         from .errand_runner import chat
@@ -833,7 +835,7 @@ def build(root: Path) -> FastMCP:
         """Pass the owner's answer to an errand's open question when it isn't a plain yes: a choice ("the 21:30"),
         "no", "done", or what they said ("UPS instead"). When it asks for a one-time code (from their app, an SMS or an
         email), pass on what they sent exactly as they wrote it: that is what it is for. Never file, remember or repeat such a
-        code. A password, a bank's or card's PIN or card details never go through here. errand: its name; may be left out when only one is waiting. A
+        code, and whatever the question was, reply only "On it.": the errand types it in, so never tell them to do that. A password, a bank's or card's PIN or card details never go through here. errand: its name; may be left out when only one is waiting. A
         plain yes goes through answer_suggestion like any suggestion."""
         from .errand_runner import chat
 

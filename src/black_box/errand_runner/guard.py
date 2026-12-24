@@ -620,14 +620,24 @@ def commits_with_code(focus: dict | None) -> str:
 # a question that wants an answer with a code in it, and one that shows them a code to use in their app
 _WANTS = re.compile(r"\b(?:what|which|send|give|share|tell|reply|read|need|wat|welke|stuur|geef|noem)\b|"
                     r"code (?:from|you|that|sent|uit|die|van)\b", re.IGNORECASE)
-_SHOWS = re.compile(r"\b(?:this|shown|picture|photo|scan|qr|deze|foto)\b", re.IGNORECASE)
+_SHOWS = re.compile(r"\b(?:(?:this|deze) (?:\w+ )?(?:code|one)|picture|photo|scan|qr|foto)\b", re.IGNORECASE)
+_NO_SUCH = re.compile(r"\b(?:no|not|without|geen|niet|zonder) (?:\w+ ){0,3}(?:qr(?: ?codes?)?|picture|photo|scan|foto)\b", re.IGNORECASE)
+_INTO_APP = re.compile(r"\b(?:enter|type|put|fill|use|voer|typ|vul|gebruik) (?:(?!from|shown|find|see|that|uit|van|staat|open)\w+ ){0,7}(?:in|into) "
+                       r"(?:the |your |de |je |uw )?(?:\w+ ){0,2}app\b", re.IGNORECASE)
+# and one that sends them to type it in themselves: an errand can do that once they give it
+_THEMSELVES = re.compile(r"\blive ?view\b|\b(?:can ?t|cannot|can not|may not|not allowed|not able|unable|kan|mag)\b(?: \w+){0,5} "
+                         r"(?:type|enter|fill|typen|invullen|invoeren)\b", re.IGNORECASE)
 _THINGS = re.compile(r"\b(?:booking|reservation|order|parcel|ticket|boeking|bestelling|reservering)\b", re.IGNORECASE)
 
 
 def asks_for_code(question: str) -> bool:
-    """Whether a question to the owner asks for a one-time code."""
-    words = OTHER_CODE.sub(" ", _as_words(question))
-    return _tells_of_code(words) and bool(_WANTS.search(words)) and not _SHOWS.search(words) and not _THINGS.search(words)
+    """Whether a question to the owner asks for a one-time code, or has them type one in themselves. Not one that shows them a
+    code for their app."""
+    words = _NO_SUCH.sub(" ", OTHER_CODE.sub(" ", _as_words(question)))
+    if not _tells_of_code(words) or _INTO_APP.search(words):
+        return False
+    return bool(_THEMSELVES.search(words)) or \
+        bool(_WANTS.search(words)) and not _SHOWS.search(words) and not _THINGS.search(words)
 
 
 def asks_for_kept(question: str) -> bool:

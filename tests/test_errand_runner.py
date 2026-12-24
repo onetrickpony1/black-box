@@ -2388,6 +2388,71 @@ def test_the_box_is_looked_for_before_the_owner_is_asked(store):
     assert "You may type" in s.ask_owner(ASK, "code").text
 
 
+@pytest.mark.parametrize("question, asks", [
+    ("There is no code or QR here. The site wants the pairing code of your Bistro app, and I can't enter it. Open the live view and do it "
+     "there, then say done.", True),
+    ("Example Bistro asks for a login code from your app. Please type it in the live view and say when it's in.", True),
+    ("I'm not allowed to type the SMS code for this order. Could you fill it in on the page?", True),
+    ("This page needs the code from the SMS. What is it?", True), ("What is the sms code for this login?", True),
+    ("De site vraagt de code uit je app, die mag ik niet invullen. Doe jij het?", True),
+    ("Type the code shown in your app into the page, then tell me.", True),
+    ("Enter the code in the picture in your Bistro app and tell me when it's done.", False),
+    ("Enter this code in your Bistro app, then tell me.", False), ("Type HWTR in your app and tell me when the login code is accepted.", False),
+    ("Can you scan the QR code with your app?", False), ("Voer de code van de foto in je app in. Zeg je het als het klaar is?", False),
+    ("What is your postal code?", False), ("Do you have a discount code? I can't enter the form without one.", False),
+    ("Which confirmation code did you get with your booking?", False), ("Do you want a window seat?", False)])
+def test_a_question_that_has_them_type_a_code_themselves_goes_back(store, question, asks):
+    assert guard.asks_for_code(question) is asks
+    folder = errand(store)
+    s, _ = session(folder, focus=CODE_BOX)
+    if asks:
+        assert "kind 'code'" in s.ask_owner(question, "info").text and not (folder / "outbox.jsonl").exists()
+
+
+def test_a_code_that_answers_another_question_allows_nothing_and_isnt_kept(store):
+    folder = errand(store)
+    s, d = session(folder, focus=CODE_BOX)
+    answer_when_asked(folder, "Hwtr")
+    heard = s.ask_owner("How do you want to log in?", "info").text
+    assert "same one will do" in heard and "You may type" not in heard
+    assert "kind 'code'" in s.type_text("HWTR").text and d.done == []
+    (folder / "claude.jsonl").write_text("\n".join(json.dumps({"message": {"content": [block]}}) for block in (
+        {"type": "tool_use", "id": "t1", "name": "mcp__errand__ask_owner", "input": {"kind": "info"}},
+        {"type": "tool_result", "tool_use_id": "t1", "content": heard})))
+    codes.forget(folder)
+    assert "hwtr" not in everything(folder).lower()
+    answer_when_asked(folder, "Hwtr")
+    s.ask_owner(ASK, "code")
+    assert "Typed the code" in s.type_text("HWTR").text
+
+
+@pytest.mark.parametrize("focus, said", [(field("notes"), "482913"), (CODE_BOX, "By app, please")])
+def test_an_ordinary_answer_stays_one(store, focus, said):
+    folder = errand(store)
+    s, _ = session(folder, focus=focus)
+    answer_when_asked(folder, said)
+    heard = s.ask_owner("How do you want to log in, or what is your member number?", "info").text
+    assert f"The owner answered: {said}" in heard and codes.UNASKED not in heard and said in everything(folder)
+
+
+def test_what_an_earlier_errand_said_it_cant_do_doesnt_count_now(store):
+    run = json.loads((errand(store, context="It said: I'm not allowed to type codes.") / RUN).read_text())
+    text = runner.prompt(run)
+    assert text.index("not allowed to type codes") < text.index("your tools as they are described now count")
+    assert "described now" not in runner.prompt({**run, "context": ""})
+
+
+def test_the_chat_leaves_the_page_to_the_errand(store):
+    import asyncio
+
+    from black_box.mcp_server import build
+
+    tools = {t.name: " ".join(t.description.split()) for t in asyncio.run(build(store.root).list_tools())}
+    for name in ("run_errand", "follow_up_errand"):
+        assert "Never add how a site's login or form works" in tools[name]
+    assert 'reply only "On it."' in tools["errand_answer"]
+
+
 def test_the_wrong_kind_of_question_goes_back(store):
     folder = errand(store)
     s, _ = session(folder, focus=CODE_BOX)

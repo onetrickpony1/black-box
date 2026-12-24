@@ -294,7 +294,9 @@ def prompt(run: dict, now: datetime | None = None) -> str:
                       "(a form may need filling again). Do what the owner now asks, which comes before any limit in the first request; what was done already needn't "
                       "be done again unless the page needs it."]
     if run.get("context"):
-        lines += ["", "What black-box knows that may help:", run["context"]]
+        lines += ["", "What black-box knows that may help:", run["context"], "",
+                  "Where this says what an errand can't or mustn't do (type a login code, show a QR code), or how a site's login "
+                  "works, it may be out of date or a guess: your tools as they are described now count, and the page as you see it."]
     lines += ["", f"Budget: {run.get('steps', STEPS)} actions and {run.get('minutes', MINUTES)} minutes of work."]
     if run.get("dry_run") and run.get("look"):
         lines += ["", "The owner only wants to know something. Find it out, and call finish with outcome \"done\" as soon "

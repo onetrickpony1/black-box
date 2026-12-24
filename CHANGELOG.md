@@ -78,6 +78,8 @@
   PINs, card details and captchas are never typed, as before, and the last step still needs your yes. An errand also no
   longer says that a site turned something down when black-box itself didn't type it. For an existing data folder, change one
   line in its `AGENTS.md`, under "Errands on websites": `errand_answer` when it waits on a question ("the 21:30", a code).
+- **A follow-up no longer inherits what an earlier errand couldn't do,** and an errand doesn't send you to the live view to type in a login
+  code that it can type itself.
 - **Errands show you a QR code to scan.** When a login shows a QR code for an app of yours, the errand sends it to you, large and by
   itself, with the name of the site. When the page shows a new one you get that, and once you have scanned it the errand carries on by
   itself. The picture isn't kept.

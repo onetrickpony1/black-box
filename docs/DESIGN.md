@@ -657,7 +657,11 @@ changes nothing in what is found.
   alone count in lower case, as phones write them ("Hwtr"), when they can't be a word, and are typed in capitals. When it
   isn't clear which part is the code, or the answer is something else ("it expired"), it allows nothing. The errand may then type that
   code, whole or a piece of it, for 10 minutes and three times over, until it asks for another one. A code from a page, an email,
-  the request or a message is refused, and so are an info question that asks for one and a code question that asks for a password or a card.
+  the request or a message is refused, and so are an info question that asks for one or has the owner type one in themselves, and a
+  code question that asks for a password or a card. A code that answers an info question allows nothing: that question didn't name the site,
+  which is the owner's one chance to see where their code goes. The errand asks once more, with the site, and says that the same code will do.
+- *An earlier errand's limits.* A follow-up is told what the last one did and said. What that says about what an errand can't do may be out of
+  date, so the prompt says that the tools as they are described now count. The chat is told to pass on what the owner wants, never how a login works.
 - *Where a code goes* (`guard.code_box`): only into a box whose name, label or purpose says that it is for a one-time code, or that
   the words around it say so of. A password, a PIN without "one-time" or "sms" to it, a card's security code, an account number and a
   captcha never are one, whatever the box is marked as, nor is anything in a payment frame. A box that hides what is typed counts

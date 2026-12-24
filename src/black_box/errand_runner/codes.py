@@ -18,6 +18,7 @@ from . import ANSWER, QUESTION, RESULT, STATE, STEPS, read_json, write_json
 
 MARK = "[code]"
 KIND = "code"  # of ask_owner
+UNASKED = "That looks like a one-time code"  # what is said to one that answers another kind of question; _given_in looks for it
 MINUTES = 10  # a code may be typed for this long after the owner gave it
 TRIES = 3  # times over: a slip or a box that took only a part, not a guess after a guess
 SHORTEST, LONGEST, MOST_DIGITS = 4, 10, 8  # three digits are a card's, nine and more a phone number or an account
@@ -197,20 +198,22 @@ def spoken(hosts: list[str]) -> str:
 
 def _given_in(lines: list[dict]) -> tuple[list[str], int]:
     """The codes the owner gave, from Claude's own stream, and the first line that has one."""
-    asked, codes, first = set(), [], len(lines)
+    asked, others, codes, first = set(), set(), [], len(lines)
     for i, line in enumerate(lines):
         content = (line.get("message") or {}).get("content") if isinstance(line.get("message"), dict) else None
         for block in content if isinstance(content, list) else []:
             if not isinstance(block, dict):
                 continue
             args = block.get("input") if isinstance(block.get("input"), dict) else {}
-            if block.get("type") == "tool_use" and str(block.get("name", "")).endswith("ask_owner") and args.get("kind") == KIND:
-                asked.add(block.get("id"))
-            elif block.get("type") == "tool_result" and block.get("tool_use_id") in asked:
-                first = min(first, i)
+            if block.get("type") == "tool_use" and str(block.get("name", "")).endswith("ask_owner"):
+                (asked if args.get("kind") == KIND else others).add(block.get("id"))
+            elif block.get("type") == "tool_result" and block.get("tool_use_id") in asked | others:
                 said = block.get("content")
                 said = said if isinstance(said, str) else " ".join(
                     str(b.get("text") or "") for b in said or [] if isinstance(b, dict))
+                if block.get("tool_use_id") in others and UNASKED not in said:
+                    continue
+                first = min(first, i)
                 for words in re.findall(r"(?:answered|without having seen the question): (.*)", said):
                     codes += maybe(words)
     return list(dict.fromkeys(codes)), first

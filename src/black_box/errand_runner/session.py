@@ -53,8 +53,9 @@ CAPTCHA_ASKS = 2  # a check the owner ticked twice for nothing refuses this brow
 REFUSED = ("This site's check doesn't accept this browser, whoever ticks the box. Don't ask again and don't look for a way round it. Call finish now with outcome 'needs_owner' and "
            "say plainly what was not done. The owner is sent the page's link and what you typed, to do it in their "
            "own browser.")
-USE_CODE = ("Not asked: that asks for a one-time code, and only one given to a question of kind 'code' may be typed. Ask again with "
-            "ask_owner kind 'code'.")
+USE_CODE = ("Not asked: that is about a one-time code the owner has. Ask for it with ask_owner kind 'code', and you may type it in "
+            "yourself: they needn't, and there is no live view with this question. If the page shows a code that they have to use in "
+            "their app, say just that: \"Enter the code in the picture in your app\".")
 NOT_IN_CHAT = ("Not asked: a password, a PIN they keep, card details or a captcha's answer are never given in the chat. At a sign-in "
                "that needs one use kind 'signin', at a captcha kind 'captcha'. If it is a one-time code, call it that.")
 BOX_FIRST = ("Not asked yet: click into the box for the code first, so that the question names the site it is on. In focus now: {}. If "
@@ -734,7 +735,9 @@ class Session:
             answer = str(last["answer"]).strip()  # "wait" sent right after "yes", while the question still stood
         over = shown_code.over if shown_code and not answer else ""
         self.lapsed = not answer and not over
-        if kind == "code":
+        unasked = kind == "info" and bool(codes.find(answer)) and guard.code_box(self.desktop.focus())
+        self.coded = self.coded or unasked
+        if kind == "code" or unasked:
             (self.folder / ANSWER).unlink(missing_ok=True)
             self._codes += [c for c in codes.maybe(answer) if c not in self._codes]
         try:
@@ -743,6 +746,9 @@ class Session:
             pass
         news = self._inbox()  # before the answer counts: a yes with a message beside it allows nothing
         text = scan.OVER[over] + scan.NO_YES if over else self._heard(kind, answer, question, choices, bool(news), hosts)
+        if unasked:  # they weren't told which site it goes to, so it allows nothing
+            text = (f"The owner answered: {' '.join(answer.split())}\n{codes.UNASKED}, but the question didn't name the site it goes to, so "
+                    "it can't be typed. Ask now with kind 'code', and say that the same one will do if it is still good.")
         if ended and kind in ("info", "signin", "code", "scan"):
             text += YES_OVER
         self._save()
