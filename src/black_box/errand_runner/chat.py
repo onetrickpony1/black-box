@@ -10,7 +10,7 @@ from pathlib import Path
 
 import json
 
-from . import ANSWER, MESSAGES, QUESTION, RESULT, RUN, STATUS, STEPS, STOP, committed, is_check, read_json, write_json
+from . import ANSWER, MESSAGES, QUESTION, RESULT, RUN, STATUS, STEPS, STOP, codes, committed, is_check, read_json, write_json
 from . import next_step
 from .channel import ON_IT  # and registers the "errand" suggestion action
 from .runner import launch, prepare
@@ -365,7 +365,20 @@ def answer(store, text: str, which: str = "") -> str:
     write_json(folder / ANSWER, {"n": question.get("n"), "answer": text,
                                  "at": datetime.now().isoformat(timespec="seconds")})
     _settle(store, folder, question.get("n"), _state(text, question))
+    if question.get("kind") == codes.KIND:
+        _unsay(text)
+        return f"\"{name_of(folder)}\" has it. It works once: don't repeat it or keep it anywhere. {ON_IT}"
     return f"\"{name_of(folder)}\" has the answer ({text}). {ON_IT}"
+
+
+def _unsay(text: str) -> None:
+    """Takes a one-time code out of the owner's last messages, which said.py keeps."""
+    from .. import said
+
+    try:
+        said.without(lambda message: codes.clean(message, codes.maybe(text)))
+    except OSError:
+        pass  # the errand has its answer all the same
 
 
 def _too_late(store) -> str:

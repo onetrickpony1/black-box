@@ -135,7 +135,9 @@ mouse and keyboard like a person.
 - **It asks before anything final** (paying, booking, confirming, cancelling, signing up), with a screenshot, and a
   plain yes or no answers. That rule is in its code, which checks what is really under the mouse before each click,
   not only in what the model is told. It waits two hours for you, and asks once more if you were too late.
-- **It never types a password, a card number or a code, and never solves a captcha.** It fills in the form, opens the
+- **A login code goes through the chat.** When a site asks for a one-time code from your app, an SMS or an email, the errand asks
+  you for it, says which site it goes to, types it in and carries on. Only send one for a site you expect.
+- **It never types a password, a PIN or a card number, and never solves a captcha.** It fills in the form, opens the
   page again in an ordinary browser that no program controls, and sends you a link to tick the box yourself.
 - **Signing in.** With `errand_signins = true` it starts with the sign-ins from your own Firefox (not email accounts, banks,
   password managers or government logins). Where a site still wants you to sign in, it sends you a link to do it from

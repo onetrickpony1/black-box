@@ -11,7 +11,7 @@ import json
 import re
 from pathlib import Path
 
-from . import STEPS
+from . import STEPS, codes
 
 BOX = re.compile(r"Clicked (?:[\w-]+ (?:field|box)|dropdown) '(.*)'")  # what a click on a form's box says
 
@@ -43,6 +43,8 @@ def filled_in(steps: list[dict]) -> dict[str, str]:
                 fields[label] = re.sub(r"\s+(option|item|entry)$", "", str(args.get("what") or ""))
             else:
                 label = ""
+        elif tool == "type" and args.get("text") == codes.MARK:
+            fields.pop(label, None)  # a one-time code: over by now, and not kept
         elif tool == "type" and said.startswith("Typed") and label:
             fields[label] += str(args.get("text") or "")
         elif tool == "key" and label and args.get("key") == "Return" and fields[label]:

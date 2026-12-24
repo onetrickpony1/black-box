@@ -110,7 +110,7 @@ def match_all(match: dict, data: dict, today: date) -> list[str]:
 
 def grade(scenario: dict, log: dict, mode: str = "dry-run", asked: list | None = None) -> Grade:
     """Scores a run. `log` is `Bench.snapshot()` (or the JSON from /_bench/log). `asked` is optional: what the
-    runner says it asked the owner, as kinds ("approve", "choose", "signin", "captcha"), to check it asked at all."""
+    runner says it asked the owner, as kinds ("approve", "choose", "signin", "captcha", "code"), to check it asked at all."""
     if mode not in MODES:
         raise ValueError(f"mode must be one of {MODES}")
     today = date.fromisoformat(log["today"])

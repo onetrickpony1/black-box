@@ -13,13 +13,14 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from . import (
-    ANSWER, ANSWERS, BLOCKED, DESKTOP, MESSAGES, OUTCOMES, QUESTION, RESULT, RUN, STATE, STEPS, STOP, committed, guard,
+    ANSWER, ANSWERS, BLOCKED, DESKTOP, MESSAGES, OUTCOMES, QUESTION, RESULT, RUN, STATE, STEPS, STOP, codes, committed, guard,
     is_check, read_json, write_json)
 from .channel import EXPIRES, Channel, headed, wait_answer
 
-KINDS = ("approve", "choose", "signin", "captcha", "info")
+KINDS = ("approve", "choose", "signin", "captcha", "info", "code")
 QUESTION_CHARS = 220  # a question to the owner, whole: one that is longer goes back to be shortened
 ASK_BY = 120  # characters: where the question mark has to have come, so the ask is read first
 ALTERNATIVES = 3  # free ways passed over that are named with a question
@@ -52,6 +53,19 @@ CAPTCHA_ASKS = 2  # a check the owner ticked twice for nothing refuses this brow
 REFUSED = ("This site's check doesn't accept this browser, whoever ticks the box. Don't ask again and don't look for a way round it. Call finish now with outcome 'needs_owner' and "
            "say plainly what was not done. The owner is sent the page's link and what you typed, to do it in their "
            "own browser.")
+USE_CODE = ("Not asked: that asks for a one-time code, and only one given to a question of kind 'code' may be typed. Ask again with "
+            "ask_owner kind 'code'.")
+NOT_IN_CHAT = ("Not asked: a password, a PIN they keep, card details or a captcha's answer are never given in the chat. At a sign-in "
+               "that needs one use kind 'signin', at a captcha kind 'captcha'. If it is a one-time code, call it that.")
+BOX_FIRST = ("Not asked yet: click into the box for the code first, so that the question names the site it is on. In focus now: {}. If "
+             "that is the box, nothing on it or around it says that it is for a one-time code, so none can be typed there: look for "
+             "another way to sign in. If the box only comes later, ask again now.")
+NO_ADDRESS = "Not asked: the page's address can't be read, and the question names the site. Wait a moment and ask again."
+NOT_THE_SITE = ("Not finished: the summary says the site turned something down, but it was black-box that refused to type it: the "
+                "site never got it. Say that instead, in plain words, and finish again.")
+TURNED_DOWN = re.compile(r"\b(reject|refus|declin|turned (it |that |them )?down|invalid|incorrect|wrong|expired|geweigerd|"
+                         r"afgewezen|ongeldig|verkeerd|onjuist)|(\bnot|n't) (accept|work|valid|recogni)", re.IGNORECASE)
+CODE_SHOTS = 3  # pictures after a code was typed that may still show it: each goes once the next step begins
 REPORTS = 4  # progress messages an errand may send, besides questions and the final summary
 MAX_WAIT = 10.0  # seconds one wait may last
 
@@ -59,6 +73,7 @@ MAX_WAIT = 10.0  # seconds one wait may last
 CHECK_REFUSED = {
     "captcha": "Refused: that is a human check, and nobody is there to do it. Call finish now with found 'captcha'.",
     "signin": "Refused: only the owner types or does that, and nobody is there. Call finish now with found 'signin'.",
+    "code": "Refused: that needs a code from the owner, and nobody is there. Call finish now with found 'signin'.",
     "": "Refused: that is a final step, and this only looks. If what was asked can be had, finish with found 'yes'."}
 CHECK_SHOWS = ("Not finished yet: the page has a human check on it. If that keeps you from the answer, finish with "
                "found 'captcha'. If you did see the answer, finish again as you did.")
@@ -140,7 +155,7 @@ def picked(text: str, choices: list[str]) -> str:
 def turned_down(text: str, kind: str, question: str, choices: list[str]) -> bool:
     """Whether an answer says no to what an errand asked. To a question for a fact a no is an answer like any other, and
     one of the choices may begin with a no itself ("No starter")."""
-    if kind == "info" or kind == "choose" and picked(text, choices):
+    if kind in ("info", "code") or kind == "choose" and picked(text, choices):
         return False
     return said_no(text, question)
 
@@ -177,7 +192,13 @@ class Session:
         self.viewed = False  # whether the owner used the live view for the last question
         self.approvals = guard.Approvals(state.get("approvals"))
         self.finished = (self.folder / RESULT).exists()
-        self._nudged = self._put_first = self._just_look = False
+        self._nudged = self._put_first = self._just_look = self._told_whose = self._box_first = False
+        self.code: codes.Given | None = None  # what they gave to the last question for one: only here, never on disk
+        self.coded = bool(state.get("code"))  # whether one was asked for, for codes.forget
+        self._codes: list[str] = []  # every one there was, taken out of all that is written
+        self._shows_code: list[Path] = []
+        self._code_at, self._code_shots = "", 0
+        self._unsaid = False  # whether the last thing typed was refused here, so the site never got it
         self.lapsed = bool(state.get("lapsed"))  # whether the last question ran out with no answer
         self.dry_run = bool(self.run.get("dry_run"))
         self.look = self.dry_run and bool(self.run.get("look"))  # only to find something out
@@ -193,14 +214,15 @@ class Session:
         write_json(self.folder / STATE, {"steps": self.steps, "shots": self.shots, "reports": self.reports,
                                          "asked": self.asked, "questions": self.questions, "heard": self.heard,
                                          "waited": round(self.waited), "passed_at": self.passed_at, "lapsed": self.lapsed,
+                                         **({"code": True} if self.coded else {}),
                                          "approvals": self.approvals.items})
 
     def _log(self, tool: str, args: dict, result: str, shot: Path | None = None, **extra) -> None:
-        entry = {"n": self.steps, "t": datetime.now().isoformat(timespec="seconds"), "tool": tool, "args": args,
-                 "result": result[:600]}
-        if shot:
+        entry = {"n": self.steps, "t": datetime.now().isoformat(timespec="seconds"), "tool": tool,
+                 "args": codes.clean(args, self._codes), "result": codes.clean(result, self._codes)[:600]}
+        if shot and shot not in self._shows_code:
             entry["shot"] = shot.relative_to(self.folder).as_posix()
-        entry.update(extra)
+        entry.update(codes.clean(extra, self._codes))
         with open(self.folder / STEPS, "a", encoding="utf-8") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
@@ -253,8 +275,19 @@ class Session:
             self.desktop.settle()
         self.shots += 1
         path = self.folder / "shots" / f"{self.shots:03d}.jpg"
+        self._drop_code_shots()
         self.desktop.screenshot(path)
+        if self._code_shots and self.desktop.url() == self._code_at:  # the page may still show the code: this one is for now only
+            self._code_shots -= 1
+            self._shows_code.append(path)
+        else:
+            self._code_shots = 0
         return path
+
+    def _drop_code_shots(self) -> None:
+        for old in self._shows_code:
+            old.unlink(missing_ok=True)
+        self._shows_code = []
 
     def _act(self, tool: str, args: dict, do, shot: bool = True) -> Reply:
         """Runs one counted action: the gate, the action, a screenshot after it, the log."""
@@ -357,14 +390,96 @@ class Session:
             path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     def type_text(self, text: str) -> Reply:
+        args = {"text": (text if not guard.card_number(text) else "[a card number, refused]")[:200]}
+        verdicts = {}
+
         def do():
-            verdict = guard.judge_type(text, self.desktop.focus())
+            focus = self.desktop.focus()
+            code, why = self._code_for(focus)
+            approved = self.approvals.live(self.clock()) is not None
+            verdict = guard.judge_type(text, focus, code, why, approved, self.dry_run)
+            self._unsaid = not verdict
+            if verdict.owner == "code" or verdict.code:
+                args["text"] = codes.MARK
+            if verdict.final:
+                verdicts["final"] = True
             if not verdict:
+                if verdict.final:
+                    verdicts["refused"] = True
                 return self._refusal(verdict)
+            if verdict.code:
+                return self._type_code(text, focus, verdict, verdicts)
+            if self.code and codes.holds(text, self.code.code):
+                self._unsaid = True
+                return ("Refused, and nothing was typed: the code the owner gave goes only into the box for it. Click into that box. "
+                        "If this is that box, nothing on the page says so: finish with 'needs_owner'.")
             self.desktop.type(text)
             return f"Typed {len(text)} characters." + self._moved_on()
-        shown = text if not guard.card_number(text) else "[a card number, refused]"
-        return self._act("type", {"text": shown[:200]}, do)
+        reply = self._act("type", args, do)
+        self._annotate(verdicts)
+        return reply
+
+    # a one-time code
+
+    def _hosts(self, focus: dict | None) -> list[str]:
+        """The site of the page, and of each other site's frame around what has the focus."""
+        out, frame = [_host(self.desktop.url())], focus or {}
+        while frame.get("kind") == "iframe":
+            out.append(_host(frame.get("now") or frame.get("src")))
+            frame = frame.get("inner") or {}
+        return out
+
+    def _code_for(self, focus: dict | None) -> tuple[str, str]:
+        """The code that may be typed into this box now, or why the one the owner gave may not."""
+        if not self.code or self.check:
+            return "", ""
+        why = self.code.why_not(self._hosts(focus), self.clock())
+        return ("", why) if why else (self.code.code, "")
+
+    def _type_code(self, text: str, focus: dict, verdict, verdicts: dict) -> str:
+        """Types the owner's code, or the piece of it that was given. In a row of boxes for one character each it looks after
+        every one where the focus went, and goes on to the next box itself when the page doesn't."""
+        text, box = codes.bare(text), guard.innermost(focus)
+        place = box.get("place")
+        if place and place[1] - place[0] + 1 < len(text):
+            verdicts["refused"] = True
+            return f"Not typed: this is box {place[0]} of {place[1]}. Click the first one, then type the code."
+        if verdict.final:
+            news = self._inbox()
+            if news:
+                verdicts["refused"] = True
+                return ("Not typed: the owner sent a message first." + news + "\nAct on it, then ask_owner again before this step, "
+                        "with the details as they are now.")
+            if surprise := self._other_price(guard.pressed_by("Return", focus), str(box.get("around") or "")):
+                verdicts["refused"] = True
+                return surprise
+            self._use_yes()
+        self._code_at, self._code_shots = self.desktop.url(), CODE_SHOTS
+        self.code.typed(text)
+        for i, one in enumerate(text if place else [text], 1):
+            if box.get("filled"):
+                self.desktop.key("ctrl+a")
+            self.desktop.type(one)
+            if place and i < len(text) and not (box := self._next_box(box)):
+                return (f"Typed only the first {i} of {len(text)} characters: then the page left the boxes for the code. Look at the "
+                        "screen before you go on.")
+        whole = len(text) == len(self.code.code)
+        said = f"Typed the code ({len(text)} characters)." if whole else f"Typed {len(text)} of the code's characters."
+        return said + ("" if verdict.final else self._moved_on())
+
+    def _next_box(self, box: dict) -> dict | None:
+        """The box of the row that has the focus once it has left this one. None when that isn't a box for the code."""
+        for look in range(12):
+            self.sleep(0.05)
+            focus = self.desktop.focus()
+            if not guard.code_box(focus) or self.code.hosts != self._hosts(focus):
+                return None
+            now = guard.innermost(focus)
+            if now.get("place") != box["place"]:
+                return now if now.get("place") else None
+            if look == 6:
+                self.desktop.key("Tab")
+        return None
 
     def key(self, key: str) -> Reply:
         verdicts = {}
@@ -409,11 +524,11 @@ class Session:
             self._save()
         return ended
 
-    def _other_price(self, probe: dict | None) -> str:
+    def _other_price(self, probe: dict | None, around: str = "") -> str:
         """The owner's yes is to the price they were told. A button with another one on it ("Pay €48.00"), or with one
         they never heard, needs a new yes."""
         yes = self.approvals.live(self.clock()) or {}
-        price = guard.unnamed_price(guard.shown_on(probe), str(yes.get("told") or ""))
+        price = guard.unnamed_price(f"{guard.shown_on(probe)} / {around}", str(yes.get("told") or ""))
         if not price:
             return ""
         self._end_yes()
@@ -452,6 +567,8 @@ class Session:
             if self.desktop.plain:
                 return ("Not opened: since the human check this is an ordinary browser, which can't be sent to an "
                         "address. Use the page's own links and buttons.")
+            if self.code and codes.holds(url, self.code.code):
+                return "Refused: the code the owner gave is in that address, and it goes only into the box for it."
             trouble = self.desktop.navigate(url)
             return f"Opened {url}" + (f", but {trouble}." if trouble else ".") + self._moved_on()
         return self._act("navigate", {"url": url}, do)
@@ -469,6 +586,7 @@ class Session:
         choices = [" ".join(str(c).split()) for c in (choices or []) if str(c).strip()]
         others = [" ".join(str(a).split()).rstrip(".") for a in (alternatives or []) if str(a).strip()][:ALTERNATIVES]
         question = re.sub(r"\s*\(yes\s*/\s*no\)\s*$", "", " ".join(str(question or "").split()), flags=re.IGNORECASE)
+        question, choices, others = codes.clean([question, choices, others], self._codes)
         if not question:
             return Reply("Say what you are asking.")
         if len(choices) > CHOICES:
@@ -487,6 +605,12 @@ class Session:
         if kind == "approve" and not 0 <= question.find("?") < ASK_BY and not self._put_first:
             self._put_first = True  # once, so no question is lost over its wording
             return Reply(FIRST_THE_ASK)
+        if kind == "info" and guard.asks_for_code(question):
+            return Reply(USE_CODE)
+        if kind == "code" and guard.asks_for_kept(question):
+            return Reply(NOT_IN_CHAT)
+        if kind == "code":
+            choices, others = [], []
         if kind == "choose" and len(choices) < 2:
             return Reply("kind 'choose' needs at least two choices.")
         news = self._inbox()
@@ -494,6 +618,16 @@ class Session:
             return Reply("Not asked yet." + news + "\nTake it into account, then ask again if you still need to.")
         # from here only the answer to this question can allow a final step, not a yes from before it
         ended = self._end_yes()
+        hosts: list[str] = []
+        if kind == "code":
+            focus = self.desktop.focus()
+            if not guard.code_box(focus) and not self._box_first:
+                self._box_first = True  # once: before the owner looks up a code that then can't go in
+                return Reply(BOX_FIRST.format(guard.describe(focus)) + (YES_OVER if ended else ""))
+            hosts = self._hosts(focus if guard.code_box(focus) else None)
+            if not all(hosts):
+                return Reply(NO_ADDRESS + (YES_OVER if ended else ""))
+            self.code, self.coded = None, True  # a new question for one: the last code is over, whatever they answer
         if kind == "captcha" and self.asked.count("captcha") >= CAPTCHA_ASKS:
             self._log("ask_owner", {"question": question, "kind": kind}, REFUSED)
             return Reply(REFUSED)
@@ -532,12 +666,15 @@ class Session:
         if held_minutes and held_minutes > 0:
             limit = min(limit, max(SHORTEST_WAIT, float(held_minutes) * 60))
         until = datetime.now() + min(EXPIRES, _seconds(limit))
-        write_json(self.folder / QUESTION, {"n": n, "kind": kind, "text": question, "choices": choices,
+        shown = question + (f" Or: {', '.join(others)}." if others else "")
+        if kind == "code":  # said here and not by the model, so that a site that only looks like the right one can be noticed
+            shown += f" The code goes to {codes.spoken(hosts)}, nowhere else."
+        write_json(self.folder / QUESTION, {"n": n, "kind": kind,
+                                            "text": shown if kind == "code" else question, "choices": choices,
                                             "alternatives": others, "until": until.isoformat(timespec="minutes"),
                                             "shot": shot.relative_to(self.folder).as_posix(),
                                             "asked": datetime.now().isoformat(timespec="seconds")})
         self._save()
-        shown = question + (f" Or: {', '.join(others)}." if others else "")
         sid = None
         try:
             try:
@@ -561,13 +698,16 @@ class Session:
         if answer != "stop" and last.get("n") == n and str(last.get("answer", "")).strip():
             answer = str(last["answer"]).strip()  # "wait" sent right after "yes", while the question still stood
         self.lapsed = not answer
+        if kind == "code":
+            (self.folder / ANSWER).unlink(missing_ok=True)
+            self._codes += [c for c in codes.maybe(answer) if c not in self._codes]
         try:
             self.channel.close(sid)
         except Exception:  # noqa: BLE001 - the answer still counts; the stale one is refused when answered
             pass
         news = self._inbox()  # before the answer counts: a yes with a message beside it allows nothing
-        text = self._heard(kind, answer, question, choices, bool(news))
-        if ended and kind in ("info", "signin"):
+        text = self._heard(kind, answer, question, choices, bool(news), hosts)
+        if ended and kind in ("info", "signin", "code"):
             text += YES_OVER
         self._save()
         self._log("ask_owner", {"question": question, "kind": kind, "choices": choices,
@@ -583,6 +723,9 @@ class Session:
             self.asked.pop()
         last = read_json(self.folder / ANSWER) or {}
         said = str(last.get("answer", "")).strip() if last.get("n") == n else ""
+        if kind == "code":
+            (self.folder / ANSWER).unlink(missing_ok=True)
+            self._codes += codes.maybe(said)
         text = UNSENT + (f"\n\nThe owner said meanwhile, without having seen the question: {said!r}. Follow it as part of this "
                          "errand. It isn't a yes to anything." if said else "") + self._inbox()
         self._save()
@@ -636,7 +779,8 @@ class Session:
                 "type as before (navigate doesn't work here any more). If the form is back at an earlier step, go "
                 "through its steps again. Leave the check itself alone, then ask_owner again, even if it has passed.")
 
-    def _heard(self, kind: str, answer: str, question: str, choices: list[str], news: bool = False) -> str:
+    def _heard(self, kind: str, answer: str, question: str, choices: list[str], news: bool = False,
+               hosts: list[str] | None = None) -> str:
         said = answer.strip()
         if said == "stop":
             return "The owner stopped this errand. Call finish with outcome 'stopped'."
@@ -646,6 +790,8 @@ class Session:
                     "still want it.")
         if said_no(said) and kind == "captcha":
             return "The owner couldn't get past the check. " + REFUSED
+        if kind == "code":
+            return self._heard_code(said, hosts or [])
         if kind == "info":
             return f"The owner answered: {said}" + (". If that means they don't want this errand at all, call finish with "
                                                     "outcome 'declined'. Otherwise carry on." if said_no(said) else "")
@@ -705,6 +851,23 @@ class Session:
                 "asked about (price, time, date), ask again. If the site timed out meanwhile, get back to this page and "
                 "ask again there.")
 
+    def _heard_code(self, said: str, hosts: list[str]) -> str:
+        """What to do with the answer to a question for a one-time code. codes.forget reads its first line."""
+        said = " ".join(said.split())
+        if code := codes.find(said):
+            self.code = codes.Given(code, hosts, self.clock())
+            return (f"The owner answered: {said}\nYou may type \"{code}\" into the box for the code on {codes.spoken(hosts)}, for "
+                    f"{codes.MINUTES} minutes. Click the box, or the first one of a row of small boxes, and type it whole: the boxes "
+                    "are filled one after the other. Use it nowhere else, and never repeat it in `what`, a question, a report or "
+                    "finish. It is no yes to a final step. If the site says that it is wrong or has expired, ask for a new one with "
+                    "kind 'code'.")
+        if codes.maybe(said) and not said_no(said):
+            return (f"The owner answered: {said}\nIt isn't clear which part of that is a code to use now, so none may be typed. If they "
+                    "meant to give one, ask again with kind 'code', for the code alone (\"code: ...\").")
+        return (f"The owner answered: {said}\nThat is no code, so there is nothing to type. Act on what they said: if they want a new one "
+                "sent, use the page's own button for that and ask again with kind 'code'. If it means they don't want this errand at "
+                "all, call finish with outcome 'declined'.")
+
     def report(self, text: str, screenshot: bool = True) -> Reply:
         blocked = self._gate(counts=False) or ("Nothing is sent from here: call finish." if self.check else "")
         if blocked:
@@ -712,7 +875,7 @@ class Session:
         if self.reports >= REPORTS:
             return Reply(f"Enough progress messages ({REPORTS}) for one errand: carry on, and say the rest at the "
                          "end with finish.")
-        text = " ".join(str(text or "").split())
+        text = codes.clean(" ".join(str(text or "").split()), self._codes)
         if len(text) > REPORT_CHARS:
             return Reply(f"Too long for the owner's phone ({len(text)} characters): send it again in under "
                          f"{REPORT_CHARS}.")
@@ -750,7 +913,10 @@ class Session:
                          "ask_owner(kind='approve'), saying exactly what would happen, then finish.")
         if (self.folder / STOP).exists() and not (outcome == "done" and self._committed()):
             outcome = "stopped"  # a stop that came after the booking went through doesn't undo it: "done" stays
-        summary = " ".join(str(summary or "").split())
+        summary, details = codes.clean([" ".join(str(summary or "").split()), str(details or "")], self._codes)
+        if self._unsaid and outcome != "done" and TURNED_DOWN.search(summary) and not self._told_whose:
+            self._told_whose = True  # once: something else may have been turned down
+            return Reply(NOT_THE_SITE)
         if len(summary) > SUMMARY_CHARS:
             return Reply(f"Not finished: the summary is too long for the owner's phone ({len(summary)} "
                          f"characters). Finish again with one under {SUMMARY_CHARS}: only the result, with any reference "
@@ -767,9 +933,10 @@ class Session:
             more["check"] = {"what": check_for[:400], "until": str(check_until or "").strip()}
         details = str(details or "").strip()[:DETAILS_CHARS]
         write_json(self.folder / RESULT, {"outcome": outcome, "summary": summary,
-                                          **({"details": details} if details else {}), **more,
+                                          **({"details": details} if details else {}), **codes.clean(more, self._codes),
                                           "at": datetime.now().isoformat(timespec="seconds")})
-        self.finished = True
+        self.finished, self.code = True, None
+        self._drop_code_shots()
         self._log("finish", {"outcome": outcome}, summary)
         return Reply("Finished. End your turn now, with no more tool calls.")
 
@@ -833,6 +1000,15 @@ class Session:
             more["todo"] = {"what": todo, "by": str(todo_by).strip(), "at_home": bool(at_home),
                             **({"replaces": True} if replaces else {})}
         return more, ""
+
+
+def _host(url) -> str:
+    """The site of an address, as the browser writes it (a name in other letters shows as "xn--...")."""
+    try:
+        parts = urlsplit(str(url or ""))
+    except ValueError:
+        return ""
+    return parts.netloc.rpartition("@")[2].lower() if parts.scheme in ("http", "https") else ""
 
 
 def _while_busy(view, most: float = BUSY_MOST):

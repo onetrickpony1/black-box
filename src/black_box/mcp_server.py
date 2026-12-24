@@ -831,7 +831,9 @@ def build(root: Path) -> FastMCP:
     @mcp.tool()
     def errand_answer(answer: str, errand: str = "") -> str:
         """Pass the owner's answer to an errand's open question when it isn't a plain yes: a choice ("the 21:30"),
-        "no", "done", or what they said ("UPS instead"). errand: its name; may be left out when only one is waiting. A
+        "no", "done", or what they said ("UPS instead"). When it asks for a one-time code (from their app, an SMS or an
+        email), pass on what they sent exactly as they wrote it: that is what it is for. Never file, remember or repeat such a
+        code. A password, a bank's or card's PIN or card details never go through here. errand: its name; may be left out when only one is waiting. A
         plain yes goes through answer_suggestion like any suggestion."""
         from .errand_runner import chat
 

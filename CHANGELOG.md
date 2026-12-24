@@ -72,6 +72,12 @@
 - **Parcels and money.** No "out for delivery today" a day late and no impossible expected days. A parcel to collect or customs
   to pay by a day is one message. Amounts written "12,50" are read right, and an amount that isn't in the email is never used.
   The monthly payments message starts with the amount, and spending is added up with refunds taken off.
+- **Errands ask you for a login code and type it in.** When a site wants the code from your app, an SMS or an email, the errand
+  asks for it in the chat, names the site, and carries on with what you answer. Until now it refused every code and sent you to
+  the live view. Only a code you gave to that question is typed, on that site, for ten minutes, and it isn't kept. Passwords,
+  PINs, card details and captchas are never typed, as before, and the last step still needs your yes. An errand also no
+  longer says that a site turned something down when black-box itself didn't type it. For an existing data folder, change one
+  line in its `AGENTS.md`, under "Errands on websites": `errand_answer` when it waits on a question ("the 21:30", a code).
 - **Errands.** A yes covers only the price you were told: if the button says another amount, it asks again. A long errand says
   once that it is still going. A repeat check that gets stuck on a human check, a sign-in or your details offers to look with
   you there. The live view says when it is loading, when the connection drops, when the check has passed and when it is about to

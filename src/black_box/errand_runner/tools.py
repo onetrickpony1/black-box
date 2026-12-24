@@ -80,8 +80,9 @@ def build(folder: Path, session: Session | None = None) -> FastMCP:
 
     @mcp.tool(name="type")
     def type_(text: str):
-        """Type text into the field that has the focus (click it first). One line. Never a password, PIN, one-time
-        code, card detail or captcha answer: those are refused. Returns a screenshot."""
+        """Type text into the field that has the focus (click it first). One line. Never a password, PIN,
+        card detail or captcha answer: those are refused. A one-time code only when the owner gave it to ask_owner kind
+        "code": click its box, or the first of a row of small ones, and type it whole. Returns a screenshot."""
         return _out(s.type_text(text))
 
     @mcp.tool()
@@ -121,7 +122,9 @@ def build(folder: Path, session: Session | None = None) -> FastMCP:
         amount with its currency: "€20"),
         choose (what they asked for isn't there: give 2-6 choices, each under 60 characters and with its own price
         in it when it costs something: "20:00, €35"; only the price in the choice they pick counts as told), signin or captcha
-        (only they can do that), info (a question you can't answer yourself). They see a screenshot with the
+        (only they can do that), code (a one-time code from their app, an SMS or an email that the page asks for: say where
+        they find it; the site's address is added by itself, and their answer may be typed into its box for 10 minutes),
+        info (a question you can't answer yourself). They see a screenshot with the
         question, so leave out what the form shows. The ask comes first, then only what decides it, in under 220
         characters: "Send the return for the kettle? EUR 20 back to your Visa, hand it in at a post office by 1
         March." alternatives: other ways the site offers for free that you passed over, at most 3 of a few words

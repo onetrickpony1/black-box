@@ -16,7 +16,7 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import ANSWER, QUESTION, read_json, write_json
+from . import ANSWER, QUESTION, codes, read_json, write_json
 
 ON_IT = "Reply with only \"On it.\" What comes next arrives here by itself."
 CAPTION_CHARS = 900  # longer text goes as a message after the picture, not cut
@@ -144,7 +144,7 @@ class LiveChannel(Channel):
             return ""
         options = " / ".join([*choices, "no"]) if choices else "yes / no"
         text = f"🧭 {text} I'll wait until {self._clock(expires)}."
-        if choices or (read_json(Path(folder) / QUESTION) or {}).get("kind") != "info":
+        if choices or (read_json(Path(folder) / QUESTION) or {}).get("kind") not in ("info", codes.KIND):
             text += f" ({options})"  # "Which size do you take?" isn't answered by a yes
         item = suggestions.add(store, "errand", text,
                                {"folder": str(folder), "n": n, "choices": choices},

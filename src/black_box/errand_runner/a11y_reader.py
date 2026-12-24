@@ -165,6 +165,16 @@ def near(node):
     return words(" ".join(said), 160)
 
 
+def around(node, top):
+    """The words around a box, from as near as there are some: as desktop.PROBE_JS tells them."""
+    said = ""
+    for one in list(up(quiet(node.get_parent), top))[:9]:
+        said = words(re.sub(r"\[.*?\]", " ", all_text(one, 400)), 400) or said
+        if len(said) >= 40:
+            break
+    return said
+
+
 def is_on(node):
     """Whether a tick box is ticked, a switch on, a toggle button pressed in."""
     return has(node, S.CHECKED) or has(node, S.PRESSED)
@@ -215,6 +225,8 @@ def describe(node, top):
         if out["tag"] == "textarea":
             out["type"] = ""
         out["near"] = near(node)
+        if out["tag"] == "input":
+            out["around"] = around(node, top)
         if not many:  # Enter here presses the form's button, whichever that is
             out["form"] = enter_sends(top)
     elif not button and has(node, S.EDITABLE):  # a rich text box without a role

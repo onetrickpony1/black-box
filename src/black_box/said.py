@@ -138,6 +138,14 @@ def heard(text: str, now: datetime | None = None, after: str = "", came: datetim
     _save(data)
 
 
+def without(clean) -> None:
+    """Goes over the messages kept here with `clean`: a one-time code the owner sent an errand isn't kept (codes.py)."""
+    data = _read()
+    heard = [{**m, "text": clean(m["text"])} for m in data["heard"]]
+    if heard != data["heard"]:
+        _save({**data, "heard": heard})
+
+
 def made(rid: str, now: datetime | None = None) -> None:
     """A reminder was just set: "no, not that" or "at 11" right after it is about that one."""
     data = _read()

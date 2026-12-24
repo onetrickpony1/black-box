@@ -223,6 +223,23 @@ function check(e) {
   const box = e && e.closest && e.closest('.cf-turnstile,.g-recaptcha,.h-captcha,[data-sitekey]');
   return !!box && !['BUTTON','INPUT','FORM','BODY'].includes(box.tagName);
 }
+// the boxes one writes a word or a number in
+function line(e) { return e.tagName === 'INPUT' && ['text','search','tel','number','password'].includes(e.type); }
+// where a box stands in a row of small ones that each take one character of a code: [2, 6]
+function place(e) {
+  let row = [e];
+  for (let p = up(e), i = 0; p && i < 6 && row.length < 3; p = up(p), i++) {
+    row = [...p.querySelectorAll('input')].filter(c => line(c) && c.getBoundingClientRect().width > 0);
+  }
+  const small = c => c.maxLength === 1 || (c.maxLength < 0 || c.maxLength > 9) && c.getBoundingClientRect().width <= 80;
+  return row.length > 3 && row.length < 11 && row.includes(e) && row.every(small) ? [row.indexOf(e) + 1, row.length] : null;
+}
+// the words around a box, from as near as there are some
+function around(e) {
+  let said = '';
+  for (let p = up(e), i = 0; p && i < 9 && said.length < 40; p = up(p), i++) said = txt(p.innerText, 400) || said;
+  return said;
+}
 function submits(e) { return e.type === 'submit' || (e.tagName === 'INPUT' && e.type === 'image'); }
 // where a form goes when `by` sends it. From the attributes: f.action is a box named "action" where a form has one
 function sent(f, by) {
@@ -260,6 +277,7 @@ function info(e, withForm) {
     submit: (t === 'button' || t === 'input') && submits(e),
     url: e.ownerDocument.location.href,
   };
+  if (line(e)) Object.assign(out, {around: around(e), place: place(e), filled: !!e.value});
   if (e.form && withForm) {
     // also those outside the form, tied to it by their `form` attribute
     const all = [...e.getRootNode().querySelectorAll('button, input')].filter(c => c.form === e.form);

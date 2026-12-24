@@ -15,7 +15,7 @@ from PIL import Image
 
 from black_box import suggestions
 from black_box.errand_runner import (
-    ANSWER, DESKTOP, QUESTION, RESULT, RUN, STATUS, STEPS, STOP, chat, desktop, guard, next_step, runner)
+    ANSWER, DESKTOP, QUESTION, RESULT, RUN, STATUS, STEPS, STOP, chat, codes, committed, desktop, guard, next_step, runner)
 from black_box.errand_runner.channel import Channel, FileChannel
 from black_box.errand_runner.session import Session, picked
 from black_box.store import FilingError, Store
@@ -2083,3 +2083,373 @@ def test_a_page_that_changes_under_the_mouse_is_looked_at_again(tmp_path):
     s, d = session(tmp_path, {(1, 1): {"kind": "element", "tag": "a", "link": True, "text": "More"}})
     d.move = lambda x, y: d.probes.update({(1, 1): SEND})
     assert "Refused" in s.click(1, 1, "read more").text and d.done == []
+
+
+# --------------------------------------------------------------------------------------------- one-time codes
+
+CODE_BOX = field("app_login_code", label="Koppelcode")
+ASK = "What is the pairing code in your Example Bistro app?"
+
+
+class Boxes(FakeDesktop):
+    """A row of boxes that take one character each. on: whether the page moves to the next one by itself."""
+
+    def __init__(self, n=4, on=True, start=0, then=None, box=None, filled=()):
+        super().__init__()
+        self.said, self.at, self.on, self.then = [""] * n, start, on, then
+        self.box = box or field("", aria="", around="Enter the code we sent to your phone")
+        for i in filled:
+            self.said[i] = "x"
+
+    def focus(self):
+        if self.at >= len(self.said):
+            return self.then or {"kind": "none"}
+        return {**self.box, "aria": f"Vakje {self.at + 1} van {len(self.said)}", "place": [self.at + 1, len(self.said)],
+                "filled": bool(self.said[self.at])}
+
+    def type(self, text):
+        super().type(text)
+        if self.at < len(self.said) and not self.said[self.at]:
+            self.said[self.at] = text[:1]  # what is too much falls away
+            self.at += self.on
+
+    def key(self, key):
+        super().key(key)
+        if key == "Tab":
+            self.at += 1
+        elif key == "ctrl+a":
+            self.said[self.at] = ""
+
+
+def coded(store, d=None, said="Koppelcode: HWTR", question=ASK, **extra):
+    """An errand whose question for a code the owner has answered."""
+    folder = errand(store, **extra)
+    d = d or FakeDesktop(focus=CODE_BOX)
+    s = Session(folder, d, FileChannel(folder, hands_off=True), sleep=lambda s: time.sleep(0.01))
+    answer_when_asked(folder, said)
+    return s, d, s.ask_owner(question, "code").text
+
+
+def everything(folder):
+    return "\n".join(p.read_text(errors="replace") for p in sorted(folder.rglob("*")) if p.is_file() and p.suffix != ".jpg")
+
+
+@pytest.mark.parametrize("said, code", [
+    ("Koppelcode: HWTR", "HWTR"), ("koppelcode: hwtr", "hwtr"), ("it's 482 913", "482913"), ("123-456", "123456"),
+    ("G-482913", "482913"), ("HWTR", "HWTR"), ("H W T R", "HWTR"), ("482913 👍", "482913"), ("the code is 4829", "4829"),
+    ("AB12-CD34", "AB12CD34"), ("The IKEA code is 482913", "482913"), ("one-time password: 482913", "482913"),
+    ("Your Example code is 482913. Never share it. Valid for 10 minutes.", "482913"),
+    ("no", ""), ("yes", ""), ("it expired", ""), ("send a new one", ""), ("wait", ""), ("EXPIRED", ""), ("ITS LATE", ""),
+    ("482913 or 571204", ""), ("482913 didn't work", ""), ("not 482913", ""), ("no, 482913", ""), ("hwtr", ""),
+    ("the old code was 482913", ""), ("at 16:05", ""), ("I'm back at 1930", ""), ("24-12-2026", ""), ("10min", ""),
+    ("482", ""), ("0612345678", ""), ("my card is 4829", ""), ("password is hunter22", ""), ("€4829", "")])
+def test_the_code_is_found_in_an_ordinary_answer_or_not_at_all(said, code):
+    assert codes.find(said) == code
+
+
+@pytest.mark.parametrize("typed", ["HWTR", "hwtr", "HW TR", "H", "TR"])
+def test_a_code_the_owner_gives_is_typed_into_its_box(store, typed):
+    s, d, heard = coded(store)
+    assert 'You may type "HWTR"' in heard
+    assert s.type_text(typed).text.startswith("Typed") and d.done == [("type", typed.replace(" ", ""))]
+
+
+@pytest.mark.parametrize("on, filled", [(True, ()), (False, ()), (True, (0, 2))])
+def test_a_row_of_small_boxes_takes_the_whole_code(store, on, filled):
+    s, d, _ = coded(store, Boxes(on=on, filled=filled))
+    assert "Typed the code (4 characters)" in s.type_text("HWTR").text
+    assert d.said == list("HWTR") and [x[1] for x in d.done if x[0] == "type"] == list("HWTR")
+
+
+def test_a_row_of_small_boxes_takes_it_one_by_one(store):
+    s, d, _ = coded(store, Boxes())
+    for one in "HWTR":
+        assert "Typed" in s.type_text(one).text
+    assert d.said == list("HWTR") and s.code.left == 8
+
+
+def test_the_rest_of_a_code_isnt_typed_where_the_page_goes_next(store):
+    s, d, _ = coded(store, Boxes(n=6, start=0, box=CODE_BOX))
+    d.said = [""] * 6
+    s.desktop.then = field("notes")
+    s.type_text("HWTR")
+    d.said, d.at = ["", ""], 0  # now a page with fewer boxes than it says
+    d.focus = lambda real=d.focus: {**real(), **({"place": [d.at + 1, 6]} if d.at < 2 else {})}
+    assert "Typed only the first 2 of 4" in s.type_text("HWTR").text
+    d.said, d.at = [""] * 6, 4
+    assert "Click the first one" in s.type_text("HWTR").text
+
+
+def test_a_code_is_only_for_the_site_it_was_asked_on(store):
+    s, d, _ = coded(store)
+    d.current = "http://127.0.0.1:2/shop/"
+    refused = s.type_text("HWTR").text
+    assert "was for 127.0.0.1:1" in refused and "on 127.0.0.1:2" in refused and "the site hasn't turned anything down" in refused
+    d.current = "http://127.0.0.1:1/another/page"
+    d.focused = {"kind": "iframe", "src": "https://login.example/x", "inner": CODE_BOX}  # a frame the owner wasn't told of
+    assert "login.example" in s.type_text("HWTR").text and d.done == []
+    answer_when_asked(s.folder, "HWTR")
+    s.ask_owner(ASK, "code")
+    asked = [json.loads(x) for x in (s.folder / "outbox.jsonl").read_text().splitlines()][-1]["text"]
+    assert asked.endswith("The code goes to login.example (in a frame on 127.0.0.1:1), nowhere else.")
+    assert "Typed" in s.type_text("HWTR").text
+    d.focused = CODE_BOX
+    assert "Refused" in s.type_text("HWTR").text and len(d.done) == 1
+
+
+def test_the_question_names_the_site_and_isnt_a_yes_or_no(store):
+    d = FakeDesktop(focus=CODE_BOX)
+    d.current = "https://xn--exmple-cua.test/login"
+    s, _, _ = coded(store, d)
+    asked = json.loads((s.folder / "outbox.jsonl").read_text().splitlines()[-1])
+    assert asked["text"] == f"{ASK} The code goes to xn--exmple-cua.test, nowhere else." and not asked["choices"]
+
+
+def test_the_question_for_a_code_in_the_chat(store):
+    from black_box.errand_runner.channel import LiveChannel
+
+    sent = []
+    live = LiveChannel(store.root, "somewhere", command="wn", send=lambda t: sent.append(t) or True)
+    folder = errand(store)
+    (folder / QUESTION).write_text(json.dumps({"n": 1, "kind": "code"}))
+    live.ask(folder, 1, f"{ASK} The code goes to bistro.example, nowhere else.", [], None, datetime.now() + timedelta(minutes=30))
+    assert "bistro.example" in sent[0] and "yes / no" not in sent[0]
+
+
+def test_a_code_runs_out(store):
+    s, d, _ = coded(store)
+    now = time.time()
+    s.clock = lambda: now + codes.MINUTES * 60 + 5
+    assert "minutes old" in s.type_text("HWTR").text and d.done == []
+    s.clock = lambda: now
+    for _ in range(codes.TRIES):
+        assert "Typed" in s.type_text("HWTR").text
+    assert "often enough" in s.type_text("HWTR").text and len(d.done) == codes.TRIES
+
+
+@pytest.mark.parametrize("said", ["571204", "it expired", "482913 or 571204"])
+def test_a_newer_question_ends_the_code_before_it(store, said):
+    s, d, _ = coded(store)
+    answer_when_asked(s.folder, said)
+    s.ask_owner("What is the new code in your app?", "code")
+    assert "Refused" in s.type_text("HWTR").text and d.done == []
+    assert ("Typed" in s.type_text("571204").text) is (said == "571204")
+
+
+@pytest.mark.parametrize("said, told", [("no", "no code"), ("send a new one", "'send a new one'"), ("it expired", "no code"),
+                                        ("482913 or 571204", "isn't clear")])
+def test_words_instead_of_a_code_allow_nothing(store, said, told):
+    s, d, heard = coded(store, said=said)
+    assert said in heard and told.strip("'") in heard and "You may type" not in heard
+    assert "Refused" in s.type_text("482913").text and d.done == []
+
+
+@pytest.mark.parametrize("text", ["482913", "HWT1", "HWTRX", "RTWH"])
+def test_nothing_but_the_code_they_gave_goes_in(store, text):
+    s, d, _ = coded(store)
+    assert "isn't the code they gave" in s.type_text(text).text and d.done == []
+
+
+def test_a_code_from_anywhere_else_is_refused_and_not_kept(store):
+    folder = errand(store, context="The code is 482913")
+    s, d = session(folder, focus=CODE_BOX)
+    (folder / "messages.jsonl").write_text(json.dumps({"text": "use the code from my mail"}) + "\n")
+    refused = s.type_text("482913").text
+    assert "ask_owner kind 'code'" in refused and "nothing was typed" in refused and d.done == []
+    assert "482913" not in (folder / STEPS).read_text()
+
+
+@pytest.mark.parametrize("box", [
+    field("password", "password"), field("x", "password", label="Wachtwoord", autocomplete="one-time-code"),
+    field("x", "password", autocomplete="one-time-code"), field("passphrase"), field("pin"), field("x", label="Pincode"),
+    field("x", label="PIN of your card", autocomplete="one-time-code", around="We sent you an SMS"), field("passcode"),
+    field("card_number"), field("cc-exp", autocomplete="cc-exp"), field("cvc"), field("x", label="Security code"),
+    field("security_code", around="Card number Expiry date Security code"), field("iban", label="IBAN"), field("captcha"),
+    field("x", label="Verification code", around="Type the code you see in the picture"),
+    field("", aria="Box 1 of 4", place=[1, 4], around="Enter characters 2, 4, 6 and 7 of your password"),
+    field("", aria="Box 1 of 4", place=[1, 4], around="Enter your PIN"), field("notes"), field("x", label="Discount code"),
+    field("field_3", label="Your name", around="We email you a code"),
+    {"kind": "iframe", "src": "https://js.stripe.com/v3/", "inner": CODE_BOX},
+    {"kind": "iframe", "src": "https://pay.example/3ds", "inner": CODE_BOX}, {"kind": "iframe", "src": "https://login.example/"}])
+def test_a_code_opens_no_other_box(store, box):
+    s, d, _ = coded(store)
+    s.code.hosts = s._hosts(box)  # also when the site is right
+    d.focused = box
+    s.type_text("HWTR")
+    assert d.done == [] and not guard.code_box(box)
+
+
+@pytest.mark.parametrize("box", [
+    CODE_BOX, field("otp", "password"), field("code", autocomplete="one-time-code"), field("x", label="Sms-code"),
+    field("x", label="Controlecode"), field("x", label="Eenmalige pincode"), field("verificationCode"),
+    field("bistro_login_verification_code_0", aria="Vakje 1 van 4", place=[1, 4]),
+    field("x", label="Security code", around="We sent a security code to your email"),
+    field("x", "tel", label="Code", around="Vul de code in die we per sms hebben gestuurd"),
+    field("pin-input-0", aria="Pin code 1 of 6", autocomplete="one-time-code", around="Enter the code we sent by SMS"),
+    {**field("x", label="Verificatiecode"), "plain": True, "near": "Verificatiecode"},
+    {"kind": "iframe", "src": "https://login.example/", "inner": CODE_BOX}])
+def test_boxes_for_a_one_time_code(box):
+    assert guard.code_box(box)
+    assert guard.judge_type("482913", box, "482913").code
+    assert guard.judge_type("482913", box).owner == "code"
+
+
+def test_a_bookings_confirmation_code_still_goes_in(store):
+    s, d = session(errand(store), focus=field("x", label="Confirmation code"))
+    assert "Typed" in s.type_text("XK4T2P").text
+    d.focused["around"] = "Enter the confirmation code we sent to your phone"
+    assert "Refused" in s.type_text("XK4T2P").text
+
+
+def test_the_code_isnt_opened_as_an_address(store):
+    s, d, _ = coded(store, said="482913")
+    assert "Refused" in s.navigate("http://127.0.0.1:1/?c=482913").text and d.done == []
+    s.navigate("http://127.0.0.1:1/?c=4829134")
+    assert len(d.done) == 1
+
+
+def test_a_repeat_check_types_no_code(store):
+    folder = errand(store, check="table", dry_run=True)
+    s, d = session(folder, focus=CODE_BOX)
+    assert "nobody is there" in s.type_text("482913").text and d.done == []
+    assert "Nobody is there" in s.ask_owner(ASK, "code").text and not (folder / QUESTION).exists()
+    s.code = codes.Given("482913", s._hosts(CODE_BOX), s.clock())
+    assert "nobody is there" in s.type_text("482913").text and d.done == []
+
+
+def test_a_code_is_no_yes(store):
+    box = field("login_code", label="Login code", default=CONFIRM)
+    s, d, _ = coded(store, FakeDesktop({(1, 1): CONFIRM}, box))
+    s.approvals.grant("Book it?", "yes", s.clock())
+    s.type_text("HWTR")
+    for pressed in (s.click(1, 1, "Confirm", commits=True), s.key("Return")):
+        assert "Ask the owner first" in pressed.text
+    assert d.done == [("type", "HWTR")]
+
+
+@pytest.mark.parametrize("button_, around", [("Pay €20", ""), ("Confirm", "Enter the code to pay €20"), ("Cancel my membership", "")])
+def test_a_code_that_may_send_a_final_step_needs_a_yes_first(store, button_, around):
+    box = field("login_code", label="Sms code", default=button(button_, "/shop/next"), around=around)
+    s, d, _ = coded(store, FakeDesktop(focus=box))
+    assert "a code is no yes" in s.type_text("HWTR").text and d.done == [] and not committed(s.folder)
+    answer_when_asked(s.folder, "yes")
+    s.ask_owner("Go ahead and pay €20?", "approve")
+    assert "Typed" in s.type_text("HWTR").text and d.done == [("type", "HWTR")] and committed(s.folder)
+    dry, d, _ = coded(store, FakeDesktop(focus=box), dry_run=True)
+    assert "dry run" in dry.type_text("HWTR").text and d.done == []
+
+
+def test_the_box_is_looked_for_before_the_owner_is_asked(store):
+    folder = errand(store)
+    s, _ = session(folder, focus=field("notes"))
+    assert "click into the box" in s.ask_owner(ASK, "code").text and not (folder / "outbox.jsonl").exists()
+    answer_when_asked(folder, "HWTR")
+    assert "You may type" in s.ask_owner(ASK, "code").text
+
+
+def test_the_wrong_kind_of_question_goes_back(store):
+    folder = errand(store)
+    s, _ = session(folder, focus=CODE_BOX)
+    assert "kind 'code'" in s.ask_owner("What is the code in the SMS from Example Shop?", "info").text
+    for kept in ("What is your password?", "What is your card's PIN?", "What is the number on your bank card?", "What does the code in the picture say?"):
+        assert "never given in the chat" in s.ask_owner(kept, "code").text
+    assert not (folder / "outbox.jsonl").exists()
+    for fine in ("Which postcode should I use?", "Enter this code in your app: it is in the picture. Done?", "What's your booking code?"):
+        answer_when_asked(folder, "done")
+        assert "answered" in s.ask_owner(fine, "info").text
+
+
+def test_a_code_leaves_nothing_behind(store):
+    s, d, _ = coded(store, said="It's 482 913")
+    folder = s.folder
+    shown = s.type_text("482913").shot
+    assert shown.exists() and "shot" not in steps(folder)[-1]
+    s.click(1, 1, "Continue with 482913")
+    assert not shown.exists()  # it may show the code
+    s.report("The code 482913 worked")
+    s.finish("done", "Signed in with 482913.", "Typed 482 913.")
+    assert not (folder / ANSWER).exists()
+    kept = everything(folder)
+    assert "482913" not in kept and "482 913" not in kept and codes.MARK in kept
+    (folder / STATUS).write_text(json.dumps({"state": "done"}))
+    assert "482913" not in chat._story(folder) and "482913" not in json.dumps(chat.status(store))
+    again, d = session(folder, focus=CODE_BOX)  # started again: it has to ask
+    again.finished = False
+    assert "Refused" in again.type_text("482913").text and d.done == []
+
+
+def test_the_supervisor_takes_the_code_out_of_claudes_own_stream(store):
+    s, _, heard = coded(store, said="Koppelcode: HWTR")
+    folder = s.folder
+
+    def said(role, *blocks):
+        return json.dumps({"type": role, "uuid": "hwtr-1", "message": {"role": role, "content": list(blocks)}})
+    picture = {"type": "image", "source": {"type": "base64", "data": "AAAA"}}
+    (folder / "claude.jsonl").write_text("\n".join([
+        "a line that is no JSON", said("user", picture),
+        said("assistant", {"type": "tool_use", "id": "t1", "name": "mcp__errand__ask_owner", "input": {"question": ASK, "kind": "code"}}),
+        said("user", {"type": "tool_result", "tool_use_id": "t1", "content": [{"type": "text", "text": heard}]}),
+        said("assistant", {"type": "thinking", "thinking": "So H, W, T, R: I type HWTR."},
+             {"type": "tool_use", "id": "t2", "name": "mcp__errand__type", "input": {"text": "H"}}),
+        said("user", {"type": "tool_result", "tool_use_id": "t2", "content": [{"type": "text", "text": "Typed 1"}, picture]})]))
+    (folder / RESULT).write_text(json.dumps({"outcome": "done", "summary": "Typed hwtr."}))  # by a session that had lost it
+    (folder / ANSWER).write_text(json.dumps({"n": 1, "answer": "HWTR"}))
+    codes.forget(folder)
+    stream = (folder / "claude.jsonl").read_text()
+    assert "HWTR" not in stream and "H, W, T, R" not in stream and '"text": "H"' not in stream and stream.count("AAAA") == 1
+    assert "a line that is no JSON" in stream and "hwtr-1" in stream and len(stream.splitlines()) == 6
+    assert not (folder / ANSWER).exists() and json.loads((folder / RESULT).read_text())["summary"] == "Typed [code]."
+
+
+def test_what_the_owner_is_told_at_the_end_has_no_code_in_it(store):
+    folder = errand(store)
+    d = FakeDesktop(focus=CODE_BOX)
+
+    def claude(folder, text, should_stop, limit):
+        s = Session(folder, d, FileChannel(folder, hands_off=True), sleep=lambda s: time.sleep(0.01))
+        answer_when_asked(folder, "482913")
+        heard = s.ask_owner(ASK, "code").text
+        (folder / "claude.jsonl").write_text("\n".join(json.dumps({"message": {"content": [block]}}) for block in (
+            {"type": "tool_use", "id": "t1", "name": "mcp__errand__ask_owner", "input": {"kind": "code"}},
+            {"type": "tool_result", "tool_use_id": "t1", "content": heard})))
+        Session(folder, d, FileChannel(folder)).finish("done", "Paired with 482913.")  # one started again, which never heard it
+
+    assert runner.run(folder, desktop=d, claude=claude)["summary"] == "Paired with [code]."
+    assert "482913" not in everything(folder) and "Paired with [code]" in (folder / "outbox.jsonl").read_text()
+
+
+def test_the_supervisor_leaves_other_errands_as_they_are(store):
+    folder = errand(store)
+    (folder / "claude.jsonl").write_text('{"a":  1}')
+    (folder / ANSWER).write_text("{}")
+    codes.forget(folder)
+    assert (folder / "claude.jsonl").read_text() == '{"a":  1}' and (folder / ANSWER).exists()
+
+
+def test_the_chat_passes_a_code_on_and_doesnt_repeat_it(store):
+    from black_box import said
+
+    folder = errand(store)
+    (folder / STATUS).write_text(json.dumps({"state": "running", "pid": os.getpid()}))
+    (folder / QUESTION).write_text(json.dumps({"n": 1, "kind": "code", "text": ASK}))
+    said.heard("milk is on the list")
+    said.heard("Koppelcode: HWTR")
+    told = chat.answer(store, "HWTR")
+    assert "HWTR" not in told and "has it" in told
+    assert json.loads((folder / ANSWER).read_text())["answer"] == "HWTR"
+    assert [m["text"] for m in said._read()["heard"]] == ["milk is on the list", "Koppelcode: [code]"]
+
+
+def test_what_black_box_refused_isnt_blamed_on_the_site(store):
+    folder = errand(store)
+    s, _ = session(folder, focus=CODE_BOX)
+    s.type_text("482913")
+    assert "the site never got it" in s.finish("failed", "The site didn't accept your code.").text and not (folder / RESULT).exists()
+    assert "Finished" in s.finish("failed", "I'm not allowed to type that code, so you aren't signed in.").text
+
+
+def test_a_code_isnt_among_what_was_filled_in():
+    from black_box.errand_runner.handover import filled_in
+
+    assert filled_in([{"tool": "click", "result": "Clicked text field 'Code'."},
+                      {"tool": "type", "args": {"text": codes.MARK}, "result": "Typed the code (4 characters)."}]) == {}

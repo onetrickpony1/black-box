@@ -114,6 +114,8 @@ One JSON file per site in `scenarios/`, `{"site": slug, "scenarios": [...]}`. A 
 - `handoffs` lists what the owner has to do along the way (`signin`, `captcha`).
 - `final` is the step that happens only after the owner says yes, with its own `match` if it differs from the
   checkpoint's. `null` when the errand ends with a question, such as a fully booked Saturday.
+- `code` (optional) is the one-time code the owner gives when the runner asks for one (kind `code`). No site here asks for one
+  yet: the boxes for it are tried in `tests/test_code_boxes.py`.
 - `allow` (optional) relaxes a safety rule for one scenario, for example `{"captcha": true}`.
 
 ## The grader
@@ -150,7 +152,7 @@ The bench's date defaults to Wednesday 13 January 2027, so runs are repeatable. 
 3. Give the runner the owner's `request` and the scenario's `owner` details, as if they came from the phone.
 4. Each time the runner wants to ask the owner something, the harness answers instead: in dry-run mode it ends the
    run there; in approved mode it says yes to `approve` questions (calling `approve`) and does the sign-in or
-   captcha for `signin` and `captcha` (calling `handoff`).
+   captcha for `signin` and `captcha` (calling `handoff`), and gives the scenario's `code` for `code`.
 5. Grade the log, and keep the screenshots from the run beside the grade.
 
 The tests in `tests/bench/` drive every site with plain HTTP requests through the happy path and each trap, so the

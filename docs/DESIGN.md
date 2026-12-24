@@ -605,7 +605,7 @@ and, for a delivery errand, the parcels black-box knows from the mail. The model
 | `click(x, y, what, commits)` | A click. `what` says what it is for; `commits` whether it makes something final. |
 | `type(text)`, `key(key)`, `scroll`, `wait`, `navigate(url)` | The keyboard, the wheel, a pause (10 s at most), an address. |
 | `read_page` | The page's visible text, cheaper than a screenshot for menus and prices. |
-| `ask_owner(question, kind, choices, alternatives, held_minutes)` | Puts a question to the owner and waits for the answer. The ask comes first, in at most 220 characters; `alternatives` are the free ways it passed over, `held_minutes` how long the page keeps this. |
+| `ask_owner(question, kind, choices, alternatives, held_minutes)` | Puts a question to the owner and waits for the answer. `kind` is approve, choose, signin, captcha, code (a one-time code) or info. The ask comes first, in at most 220 characters; `alternatives` are the free ways it passed over, `held_minutes` how long the page keeps this. |
 | `report(text)` | A progress message with a screenshot (four at most). |
 | `finish(outcome, summary, details, offer, offer_until, todo, todo_by, todo_at_home, todo_replaces, awaits, check_for, check_until)` | The end: done, ready, declined, needs_owner, failed or stopped. The summary is what the owner is sent, under 300 characters. The details (what went in each box, choices made) are only kept, for `errand_status` and a follow-up. The offer and the todo are what comes next (see below). `awaits` is what somebody else still has to do (see Loose ends), and `check_for` what to keep checking for when it wasn't there: the owner is asked whether to. |
 
@@ -649,9 +649,32 @@ changes nothing in what is found.
 - *Ticked extras.* Even with a yes, a final click whose form still has an
   opt-in or upsell ticked is refused until it is unticked (or the model says the owner asked for it).
 - *Never typed:* anything that passes the Luhn check as a card number, anywhere; nothing at all into a password
-  field, a field marked `one-time-code` or `cc-*`, or one named or labelled for a password, PIN, code, card
-  detail or captcha; no newlines. A captcha (a checkbox or a frame) is never clicked. Sign-in walls and captchas
-  go to the owner (`ask_owner` kind signin or captcha).
+  field, a field marked `cc-*`, or one named or labelled for a password, PIN, card detail or captcha; no newlines. A
+  captcha (a checkbox or a frame) is never clicked. Sign-in walls and captchas go to the owner (`ask_owner` kind signin
+  or captcha). A box for a one-time code takes only the code they gave for it, as follows.
+- *A one-time code* isn't a password: it works once and for minutes, and the owner hands it over for this. `ask_owner` with kind
+  code asks for it in the chat. `codes.py` finds it in the answer ("Koppelcode: HWTR", "it's 482 913", "G-482913"). When it
+  isn't clear which part is the code, or the answer is something else ("it expired"), it allows nothing. The errand may then type that
+  code, whole or a piece of it, for 10 minutes and three times over, until it asks for another one. A code from a page, an email,
+  the request or a message is refused, and so are an info question that asks for one and a code question that asks for a password or a card.
+- *Where a code goes* (`guard.code_box`): only into a box whose name, label or purpose says that it is for a one-time code, or that
+  the words around it say so of. A password, a PIN without "one-time" or "sms" to it, a card's security code, an account number and a
+  captcha never are one, whatever the box is marked as, nor is anything in a payment frame. A box that hides what is typed counts
+  only when it is named for a one-time code. In doubt it isn't one. Return and the buttons are judged as ever, and where the
+  form's button pays or cancels, or the page names an amount, typing the code itself needs a yes, since such boxes often send themselves.
+- *Which site.* The code is for the host (with its port) the page was on when the owner was asked, and the question ends with it, put
+  there by the code and not by the model: "The code goes to bistro.example, nowhere else." After a redirect to another host the errand
+  has to ask again. For a box in another site's frame both hosts are named, and both have to be the same. The errand clicks into the
+  box before it asks, so it is known that the code can go in.
+- *A row of small boxes*, one for each character: the session types one, looks where the focus went, and presses Tab when the page
+  didn't move on. It stops as soon as the focus is anywhere but in the next box for the code on the same site.
+- *The code isn't kept.* It is in the tools server's memory only, so a restarted session asks again. What is written down has "[code]" for
+  it: steps, state, result, what the owner is sent. `answer.json` goes as soon as it is read, pictures taken while the
+  page may show the code go at the next step (three at most), and when Claude has ended `codes.forget` goes over the folder, `claude.jsonl`
+  with its pictures included. What stays: the owner's own message in the chat and its transcript, and the last picture,
+  if the errand ended on that page. By then the code is over.
+- *Refused here isn't refused there.* A refusal says that the site never got it, and a summary that blames the site after one goes
+  back once.
 - *Addresses:* http and https only, without a user name in them; on the bench, only the bench.
 - *Budgets:* 80 actions and 20 minutes of working time (the wait for the owner's answers doesn't count); after
   that only `finish` works. The supervisor ends the Claude session past the whole errand's limit.
@@ -659,7 +682,7 @@ changes nothing in what is found.
   forms, not by what its scripts do. A page out to deceive can put "Next" on a button that orders, order from a plain link or
   from any other spot that is clicked, write a button's words in a picture, act on a key as it is pressed, or put something
   else under the mouse in the moment between the check and the click. No check of the page can tell that. What limits
-  the harm is that a card number, a password or a code is never typed, and that the owner is sent the last screenshot.
+  the harm is that a card number or a password is never typed, a code only on the site the owner was told, and that the owner is sent the last screenshot.
 - *Stop:* "stop the errand" (`stop_errand`) writes `stop` in the folder. Every tool checks it first and refuses,
   a pending question returns at once, and the supervisor ends the session 15 seconds later.
 - *A dry run* (`dry_run`) refuses every final step even after a yes. From the chat it means the owner only wants to know
@@ -704,7 +727,7 @@ needs a yes of its own, since only `ask_owner` gives approvals. It covers only t
 **The chat.** A question goes out as one message, a screenshot of the page with the question under it, which is a
 suggestion ("🧭 Book the table for 4 on Friday at 20:00 at Il-Lampuka? I'll wait until 16:05. (yes / no)"), so a bare yes works as with any suggestion: `answer_suggestion`
 passes it on through the `errand` action. A no shows as the suggestion declined. A choice ("the 21:30") or anything
-else goes through `errand_answer`. A question waits two hours, for an owner out with their phone, or as long as the page
+else goes through `errand_answer`, and so does a one-time code, which that tool doesn't repeat and takes out of `said.json`. A question waits two hours, for an owner out with their phone, or as long as the page
 holds what it is about; the live view stays open for 30 minutes. Every message, with a picture or without, is noted in
 `posted.jsonl`, so the chat's Claude is shown it. The end is a message with the outcome, the summary and the last screenshot, and a line in
 `notes/errands.md`. `errand_status` says how it is going and what it is waiting for. Up to 3 run side by side (`AT_ONCE` in chat.py), each on its own

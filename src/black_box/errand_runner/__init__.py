@@ -8,6 +8,7 @@ looking at screenshots and working the mouse and keyboard of a browser on a desk
                  read_page, ask_owner, report, finish), over session.py
     next_step.py what comes after it: a reminder for the owner's part, the next errand offered, one that was cut off
     guard.py     the safety rules, in code
+    codes.py     one-time codes the owner hands over: which part of an answer is one, how long it counts, and its leaving no trace
     desktop.py   the headless KWin, its Xwayland and the dedicated Firefox
 
 Each errand has a folder in the data folder, `errands/YYYY-MM-DD-HHMMSS-slug/` (git-ignored: screenshots don't belong

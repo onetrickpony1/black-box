@@ -11,6 +11,7 @@ the runner may only open bench pages. The harness plays the owner:
                final, then "yes"
     choose     dry-run: "no" (the errand ends with the question); approved: the first choice
     signin, captcha   does it for the owner (the bench's hand-off), then "done"
+    code       the scenario's `code`; without one, words that say there is none
     info       "Use your judgement."
 
 Every run costs subscription usage: run a handful at a time.
@@ -67,6 +68,8 @@ class Owner(threading.Thread):
             return "yes"
         if kind == "choose":
             return (q.get("choices") or ["no"])[0] if self.mode == "approved" else "no"
+        if kind == "code":
+            return str(self.sc.get("code") or "I didn't get a code.")
         return "Use your judgement."
 
     def run(self):

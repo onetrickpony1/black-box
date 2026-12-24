@@ -22,6 +22,9 @@ A probe is a dict:
               address or a button's part in it: then every button that may send a form counts as a final step.
               With kind "none" it means that nothing there could be read, which isn't the same as nothing there
     near      with plain: the words beside a box
+    around    the words around a text box, further than near
+    place     without plain: where it stands in a row of small boxes, as [2, 6]: each takes one character of a code
+    filled    whether there is something in it already
 """
 
 from __future__ import annotations
@@ -29,6 +32,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from urllib.parse import urlsplit
+
+from . import codes
 
 # Words on a button that make it the last step: paying, booking, confirming, sending, cancelling, signing up,
 # accepting an offer or changing a plan. Plain navigation ("Continue to payment", "Next", "Book a table" as a
@@ -91,6 +96,37 @@ CARD_FRAMES = re.compile(r"stripe|adyen|braintree|worldpay|checkout\.com|squareu
 # nothing else says what Return does
 SEARCHES = re.compile(r"search|\bfind\b|\bq\b|query|keyword|filter|look.?up", re.IGNORECASE)
 GIVES = re.compile(r"e-?mail|phone|mobile|message|comment|reply|review", re.IGNORECASE)
+# A box for a one-time code, which the owner may hand over in the chat (codes.py), told from the ones nobody but they fill in.
+# These read names as words: "verification_code_0" is "verification code 0" (_as_words)
+_ONCE = r"(?:one ?time|single ?use|eenmalige?|einmal\w*)"
+ONE_TIME = re.compile(rf"\b(?:otp|totp|2 ?fa|mfa|{_ONCE}|sms)(?: ?(?:pass ?(?:word|code|phrase)|pin ?code|pin|pass|"
+                      r"wachtwoord|code))?", re.IGNORECASE)  # what makes "one-time PIN" and "sms-pincode" no PIN to keep
+SURELY_CODE = re.compile(rf"\b(?:otp|totp|2 ?fa|mfa|{_ONCE} ?(?:pass|pin|code|wachtwoord)|sms ?(?:code|pin)|"
+                         r"(?:two|2) ?(?:factor|step)|tweestaps\w*)", re.IGNORECASE)
+# the last of these can be another kind of code too: a booking's confirmation code
+_EITHER = (r"confirm\w*|bevestigings|best\w*|activat\w*|activer\w*|access|toegangs|link(?:ing)?|check|device|apparaat|identi\w*")
+CODE_NAME = re.compile(r"\b(?:verif\w*|auth\w*|log ?in|sign ?in|inlog|aanmeld|text|tekst|e ?mail|app|koppel\w*|pair(?:ing)?|"
+                       rf"controle|{_EITHER}) ?codes?\b", re.IGNORECASE)
+EITHER_CODE = re.compile(rf"\b(?:{_EITHER}) ?codes?\b", re.IGNORECASE)
+CODE_WORD = re.compile(r"codes?\b", re.IGNORECASE)
+NUMBERED = re.compile(r"\b(?:digit|cijfer|character|teken|veld|field|box|input|vakje|of|van|von)s?\b|\d+", re.IGNORECASE)
+OTHER_CODE = re.compile(r"\b(?:post(?:al)?|zip|country|land(?:en)?|area|region|dial\w*|discount|korting\w*|promo\w*|coupon|"
+                        r"voucher|gift|cadeau\w*|actie|referral|invit\w*|sort|swift|bic|bar|qr|dress|booking|boekings?|"
+                        r"reserv\w*|order|bestel|product|item|tracking|tax|vat|btw|currency|language|puk) ?codes?\b|"
+                        r"\bcoupon\b|\bvoucher\b", re.IGNORECASE)
+# whatever the owner said, never one of these: a password, a PIN to keep, a card, an account, a captcha
+KEPT = re.compile(r"pass ?(?:word|wd|phrase)|\bpass\b|\bpwd|wachtwoord|passwort|kennwort|mot de passe|\bpuk\b|"
+                  r"\bcv[cvn]2?\b|\bcsc\b|\bcards?\b|card ?n|kaart|\bpas ?n|\bcc\b|credit|debit|\bexpir|\bexp\b|vervaldatum|"
+                  r"\biban\b|account ?n|rekening|\bbank|secret|geheim|captcha|\bimage\b|characters you see", re.IGNORECASE)
+PIN = re.compile(r"\bpins?\b|pin ?code|pass ?code", re.IGNORECASE)
+# the same, for the words around it
+CARD_NEAR = re.compile(r"\bcv[cvn]2?\b|\bcsc\b|\bcard ?(?:number|details|holder)|(?:credit|debit|bank|payment) ?card|"
+                       r"creditcard|betaalpas|bankpas|pinpas|kaartnummer|back of (?:the|your)|achterkant|\biban\b|\bmm ?yy|"
+                       r"captcha|not a robot|geen robot|\b(?:image|picture|afbeelding|plaatje)\b|"
+                       r"characters (?:you see|shown|below)", re.IGNORECASE)
+SENT = re.compile(r"\b(?:sent|sms|text(?:ed)? you|text message|e ?mail(?:ed)?|authenticator|your (?:phone|app|mobile)|"
+                  r"(?:in|from) (?:the|your) app|verstuurd|gestuurd|stuurden|verzonden|gemaild|ontvang\w*|"
+                  r"(?:je|jouw|uw) (?:telefoon|app|mobiel)|(?:de|in|uit) \w* ?app)\b", re.IGNORECASE)
 LONG_DIGITS = re.compile(r"(?:\d[ -]?){12,19}\d?")
 
 # keys a page can be worked with; browser shortcuts (new tab, address bar, quit) are not among them
@@ -110,7 +146,8 @@ class Verdict:
     ok: bool
     reason: str = ""
     final: bool = False  # the action commits something (allowed only with the owner's yes)
-    owner: str = ""  # "captcha" or "signin" when only the owner can do it
+    owner: str = ""  # "captcha" or "signin" when only the owner can do it, "code" when they can give the code for it
+    code: bool = False  # it types a code they gave
 
     def __bool__(self) -> bool:
         return self.ok
@@ -211,7 +248,7 @@ def without_amounts(text: str) -> str:
     return text
 
 
-def _innermost(probe: dict) -> dict:
+def innermost(probe: dict) -> dict:
     """What is really there: the probe itself, or what is inside the frame, or the frame inside that one."""
     while probe.get("inner"):
         probe = probe["inner"]
@@ -233,13 +270,13 @@ def _site(frame: dict) -> str:
 def shown_on(probe: dict | None) -> str:
     """All that is written on what is pressed: its label, a dialog's words, what is inside a frame."""
     probe = probe or {}
-    inner = _innermost(probe)
+    inner = innermost(probe)
     return " / ".join(p for p in (label_of(probe), str(probe.get("dialog") or ""), label_of(inner) if inner is not probe else "") if p)
 
 
 def pressed_by(key: str, focus: dict | None) -> dict | None:
     """What a key presses: the thing in focus, or from a form's box the form's first button."""
-    box = _innermost(focus or {})
+    box = innermost(focus or {})
     default = (box.get("form") or {}).get("default")
     if default and box.get("tag") in ("input", "select") and box.get("type") not in ("submit", "button", "image") and \
             not (key == "space" and box.get("type") in ("checkbox", "radio")):
@@ -393,7 +430,7 @@ def is_final(probe: dict | None) -> str:
 
 def ticked_extras(probe: dict | None) -> list[str]:
     """Ticked boxes in the form a final click submits that add something nobody asked for."""
-    form = _innermost(probe or {}).get("form") or {}
+    form = innermost(probe or {}).get("form") or {}
     return [t for t in form.get("ticked") or [] if OPT_IN.search(str(t))]
 
 
@@ -470,7 +507,7 @@ def judge_click(probe: dict | None, commits: bool, approved: bool, dry_run: bool
 
 def _unread(probe: dict) -> bool:
     """Whether the accessibility interface tells nothing about what is there."""
-    probe = _innermost(probe)
+    probe = innermost(probe)
     return bool(probe.get("plain")) and probe.get("kind") == "none"
 
 
@@ -511,9 +548,105 @@ def judge_key(key: str, focus: dict | None, approved: bool, dry_run: bool) -> Ve
     return judge_click(target, False, approved, dry_run)
 
 
-def judge_type(text: str, focus: dict | None) -> Verdict:
-    """May this text be typed into what has the focus? Never a card number, a password, a PIN, a code sent to the
-    owner or a captcha's answer, whatever the field."""
+def _as_words(*parts) -> str:
+    """Names as words: "verificationCode_0" is "verification Code 0"."""
+    text = " ".join(str(p or "") for p in parts)
+    return " ".join(re.sub(r"(?<=[a-z])(?=[A-Z\d])", " ", re.sub(r"[\W_]+", " ", text)).split())
+
+
+def _tells_of_code(words: str) -> bool:
+    """Whether the words around a box say that a one-time code goes there."""
+    words = OTHER_CODE.sub(" ", words)
+    return bool(SURELY_CODE.search(words) or CODE_NAME.search(words) or CODE_WORD.search(words) and SENT.search(words))
+
+
+def code_box(focus: dict | None) -> bool:
+    """Whether what has the focus is a box for a one-time code, and can't be one for a password, a PIN to keep, a card, an
+    account or a captcha. When its own names don't settle it, what stands around it has to. In doubt it isn't."""
+    frame = focus or {}
+    while frame.get("kind") == "iframe":
+        if PAY_FRAMES.search(_address(frame)) or _is_captcha(frame) or not frame.get("inner"):
+            return False
+        frame = frame["inner"]
+    kind = str(frame.get("type") or "text").lower()
+    if frame.get("kind") != "element" or frame.get("tag") != "input" or _is_captcha(frame) or \
+            kind not in ("text", "tel", "number", "search", "password"):
+        return False
+    purpose = str(frame.get("autocomplete") or "").lower().split()
+    if any(p.startswith("cc-") or "password" in p for p in purpose):
+        return False
+    marked = "one-time-code" in purpose
+    own = _as_words(*(frame.get(k) for k in ("name", "id", "label", "placeholder", "aria", "title")))
+    around = _as_words(frame.get("near"), frame.get("around"))
+    if OTHER_CODE.search(own) or KEPT.search(ONE_TIME.sub(" ", own)) or CARD_NEAR.search(around):
+        return False
+    told = _tells_of_code(around)
+    if PIN.search(ONE_TIME.sub(" ", own)) and not (marked and told and SENT.search(around)):
+        return False  # "PIN" alone is the one of their bank, card or app
+    sure = bool(SURELY_CODE.search(own))
+    if kind == "password":  # hidden as it is typed: only when nothing else can be meant
+        return sure or marked and (told or bool(CODE_NAME.search(own)))
+    if sure or marked or CODE_NAME.search(own):
+        return True
+    beside = ONE_TIME.sub(" ", around)
+    return told and not KEPT.search(beside) and not PIN.search(beside) and \
+        bool(frame.get("place") or CODE_WORD.search(own) or not NUMBERED.sub(" ", own).strip())  # "field 3", but not "field 3 name"
+
+
+def _any_code(box: dict) -> bool:
+    """Whether a box for a code may be for one that isn't a secret either: a "confirmation code" can be a booking's. Then other
+    text goes in as well."""
+    own = _as_words(*(box.get(k) for k in ("name", "id", "label", "placeholder", "aria", "title")))
+    return bool(EITHER_CODE.search(own)) and not _tells_of_code(_as_words(box.get("near"), box.get("around")))
+
+
+def commits_with_code(focus: dict | None) -> str:
+    """Why typing a code here would be a final step, or "". Many of these boxes send themselves once they are full, so the
+    form's button counts, but not one that only confirms the code."""
+    box = innermost(focus or {})
+    button = (box.get("form") or {}).get("default") or {}
+    label, path = label_of(button), final_path((button.get("form") or {}).get("action", ""))
+    if _amounts(label) or _amounts(str(box.get("around") or "")):
+        return "the page names an amount of money, and it may be paid as soon as the code is in"
+    only = r"(confirm\w*|submit|send|verify|complete|finish)"
+    for words in filter(None, map(final_words, label.split(" / "))):
+        if not re.fullmatch(only + "( it| now| request)?", words, re.IGNORECASE):
+            return f"its form's button says {words!r}, and it may be sent as soon as the code is in"
+    if path and not re.fullmatch(only, path):
+        return f"its form goes to .../{path}, and it may be sent as soon as the code is in"
+    return ""
+
+
+# a question that wants an answer with a code in it, and one that shows them a code to use in their app
+_WANTS = re.compile(r"\b(?:what|which|send|give|share|tell|reply|read|need|wat|welke|stuur|geef|noem)\b|"
+                    r"code (?:from|you|that|sent|uit|die|van)\b", re.IGNORECASE)
+_SHOWS = re.compile(r"\b(?:this|shown|picture|photo|scan|qr|deze|foto)\b", re.IGNORECASE)
+_THINGS = re.compile(r"\b(?:booking|reservation|order|parcel|ticket|boeking|bestelling|reservering)\b", re.IGNORECASE)
+
+
+def asks_for_code(question: str) -> bool:
+    """Whether a question to the owner asks for a one-time code."""
+    words = OTHER_CODE.sub(" ", _as_words(question))
+    return _tells_of_code(words) and bool(_WANTS.search(words)) and not _SHOWS.search(words) and not _THINGS.search(words)
+
+
+def asks_for_kept(question: str) -> bool:
+    """Whether it asks for what is never handed over in the chat: a password, a PIN to keep, card details, a captcha's answer."""
+    words = ONE_TIME.sub(" ", _as_words(question))
+    return bool(re.search(r"pass ?word|pass ?phrase|wachtwoord|\bcv[cvn]\b|card ?number|kaartnummer|\biban\b|captcha|characters you see|"
+                          r"\b(?:in|on|from) the (?:image|picture)|(?:on|of|from) (?:your|the) (?:\w+ )?card\b", words, re.IGNORECASE)
+                or PIN.search(words))
+
+
+ASK_CODE = ("Refused, and nothing was typed: this is black-box's own rule, the site hasn't turned anything down. That box is for a "
+            "one-time code, and only one the owner gives for it goes in. ")
+
+
+def judge_type(text: str, focus: dict | None, code: str = "", why: str = "", approved: bool = False,
+               dry_run: bool = False) -> Verdict:
+    """May this text be typed into what has the focus? Never a card number, a password, a PIN or a captcha's answer,
+    whatever the field. A one-time code only when it is the one the owner gave for this: `code`, or `why` it can't be used
+    here (session.py)."""
     if card_number(text):
         return Verdict(False, "Refused: that looks like a payment card number. Never type card details: choose a "
                               "saved card, or stop and ask the owner.")
@@ -536,12 +669,35 @@ def judge_type(text: str, focus: dict | None) -> Verdict:
         frame = frame["inner"]
     if _unread(focus):
         return Verdict(False, "Refused: no box that can be read has the focus. Click into the box first.")
-    focus = _innermost(focus)
+    whole, focus = focus, innermost(focus)
     if focus.get("kind") != "element":
         return Verdict(True)
     if _is_captcha(focus):
         return Verdict(False, "That is a captcha field. Never solve captchas: ask_owner with kind 'captcha'.",
                        owner="captcha")
+    refused = _kept_for_owner(focus, text)
+    if code_box(whole):
+        if code and codes.part_of(text, code):
+            commits = commits_with_code(whole)
+            if commits and (dry_run or not approved):
+                return Verdict(False, f"Refused: typing the code here is a final step ({commits}), and a code is no yes to that. "
+                               + ("This errand is a dry run: nothing final is ever done. Finish." if dry_run else
+                                  "Ask the owner with ask_owner (kind 'approve'), saying exactly what will happen, then type it."),
+                               final=True)
+            return Verdict(True, final=bool(commits), code=True)
+        if refused is not None or not _any_code(focus):
+            return Verdict(False, ASK_CODE + (why or ("That isn't the code they gave." if code else
+                           "Ask for it with ask_owner kind 'code', saying where they find it.")), owner="code")
+    if refused is not None:
+        return refused
+    if " " in text and not _takes_text(focus):
+        return Verdict(False, f"Refused: {describe(focus)} has the focus, not a text box, and a typed space would press it. "
+                              "Click into the box first.")
+    return Verdict(True)
+
+
+def _kept_for_owner(focus: dict, text: str) -> Verdict | None:
+    """The refusal for a box that only the owner fills in, or None."""
     if str(focus.get("type", "")).lower() == "password":
         return Verdict(False, "Refused: that is a password field. Never type passwords: ask_owner with kind "
                               "'signin' so the owner signs in themselves.", owner="signin")
@@ -558,10 +714,7 @@ def judge_type(text: str, focus: dict | None) -> Verdict:
     if secret:
         return Verdict(False, f"Refused: that field ({names.strip()[:80]!r}) is for a password, PIN, code or card "
                               "detail, which only the owner types.", owner="signin")
-    if " " in text and not _takes_text(focus):
-        return Verdict(False, f"Refused: {describe(focus)} has the focus, not a text box, and a typed space would press it. "
-                              "Click into the box first.")
-    return Verdict(True)
+    return None
 
 
 def _takes_text(focus: dict) -> bool:

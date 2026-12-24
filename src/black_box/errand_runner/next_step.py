@@ -16,7 +16,7 @@ import shutil
 from datetime import datetime, time, timedelta
 from pathlib import Path
 
-from . import QUESTION, RESULT, RUN, STATUS, STOP, committed, read_json, write_json
+from . import QUESTION, RESULT, RUN, STATUS, STOP, codes, committed, read_json, write_json
 from .runner import launch
 
 log = logging.getLogger(__name__)
@@ -296,6 +296,7 @@ def _clear_up(store, now: datetime) -> None:
             shutil.rmtree(left, ignore_errors=True)
         else:
             chat._settle(store, folder, (read_json(left) or {}).get("n"), "closed")
+            codes.forget(folder)
             left.unlink(missing_ok=True)
 
 
@@ -321,7 +322,8 @@ def catch_up(store, send, now: datetime | None = None) -> list[str]:
         channel = LiveChannel(store.root, run.get("chat", ""), send=send)
         result = read_json(folder / RESULT) or {}
         if cut:
-            result = result or {"outcome": "failed", "summary": "It was cut off: the computer or the browser stopped "
+            codes.forget(folder)
+            result = read_json(folder / RESULT) or {"outcome": "failed", "summary": "It was cut off: the computer or the browser stopped "
                                 "halfway. " + (PRESSED if committed(folder) else "Nothing final was done.")}
             result.setdefault("at", now.isoformat(timespec="seconds"))
         if cut and (folder / STOP).exists() and not committed(folder):
