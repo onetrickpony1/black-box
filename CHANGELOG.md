@@ -83,7 +83,8 @@
   itself. The picture isn't kept.
 - **A link into the DigiD app, for when your phone is your only screen.** Off by default: `errand_digid_link = true` turns it on. It
   comes beside the QR code of a DigiD login, after you gave the errand the code from the app. Opened this way the app doesn't have you compare the
-  letters, so check that it names what the message names before you give your PIN. Not tried on a real login yet.
+  letters, so check that it names what the message names before you give your PIN. When the page's code holds the app's letters,
+  they have to be the ones you gave. Whether the app accepts the link isn't known yet.
 - **Errands.** A yes covers only the price you were told: if the button says another amount, it asks again. A long errand says
   once that it is still going. A repeat check that gets stuck on a human check, a sign-in or your details offers to look with
   you there. The live view says when it is loading, when the connection drops, when the check has passed and when it is about to

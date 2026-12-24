@@ -59,7 +59,8 @@ At a login an errand sends you the page's QR code to scan with your app. With `e
 for when your phone is the only screen you have. **It gives up a protection:** opened this way, the DigiD app doesn't have you
 compare the letters, which is what stops you from approving somebody else's login. So the link only comes when you gave this errand the
 code from your DigiD app in the last ten minutes, and it says what you log in to. Look whether the app names the same before you
-give your PIN, and never use such a link that you didn't expect. It hasn't been tried on a real login yet.
+give your PIN, and never use such a link that you didn't expect. Whether the app accepts the link isn't known yet.
+When none comes, the errand's `steps.jsonl` says why.
 
 ## Adding a mail account
 

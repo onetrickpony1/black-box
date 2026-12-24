@@ -22,7 +22,9 @@ from test_scan import Kept, Screen, drawn, rows, screen
 
 UUID = "0a1b2c3d-1111-4222-8333-444455556666"
 LOGIN = f"digid-app-auth://app_session_id={UUID}&lb=node-1&at=1700000000&host=digid.nl"
-PAGE = {"code": LOGIN, "heads": ["Inloggen bij Example Clinic"], "text": ""}
+REAL = f"digid-app-auth://app_session_id={UUID}&lb=&at=1700000000&host=digid.nl&verification_code=HWTR"  # as the page has it now
+TEXT = "Stap 2 van 3\nInloggen bij\n\nExample Clinic\nScan de QR-code met de DigiD app\nHulp nodig?"
+PAGE = {"code": REAL, "heads": ["Scan de QR-code met de DigiD app"], "text": TEXT}
 ASK = "Scan this with your DigiD app to log in to Example Clinic?"
 
 
@@ -77,6 +79,11 @@ def login(store, *pages, code="Koppelcode: HWTR", typed="HWTR", **run):
     return s, d
 
 
+def why(s):
+    """What the steps say about the link."""
+    return [json.loads(x)["result"] for x in (s.folder / STEPS).read_text().splitlines() if '"app_link"' in x]
+
+
 def show(s):
     answer_when_asked(s.folder, "done", after=0.05)
     s.ask_owner(ASK, "scan", x=480, y=340)
@@ -89,7 +96,7 @@ def test_a_login_the_owner_gave_a_code_for_comes_with_a_link(store):
     said, = show(s)
     url = said[said.index("<") + 1:said.index(">")]
     assert url.startswith("https://app.digid.nl/digid-app?browser=safari&data=") and url.count("&") == 1
-    assert unquote(url.split("&data=")[1]) == LOGIN
+    assert unquote(url.split("&data=")[1]) == REAL
     assert said.count("Example Clinic") == 2 and "before you give your PIN" in said
     assert s.approvals.live(s.clock()) is None
 
@@ -100,7 +107,7 @@ def test_the_link_is_written_nowhere(store):
     s.finish("done", "Logged in.")
     kept = everything(s.folder) + "".join(p.read_text(errors="replace") for p in config_dir().rglob("*") if p.is_file())
     assert UUID not in kept and "digid-app" not in kept
-    assert [json.loads(x)["result"] for x in (s.folder / STEPS).read_text().splitlines() if '"app_link"' in x] == ["Sent."]
+    assert why(s) == ["Sent."]
 
 
 def test_it_is_off_until_the_owner_turns_it_on(store):
@@ -108,7 +115,7 @@ def test_it_is_off_until_the_owner_turns_it_on(store):
         (config_dir() / "config.toml").write_text(text)
         assert not digid.wanted()
     s, _ = login(store)
-    assert show(s) == []
+    assert show(s) == [] and why(s) == ["Not sent: off."]
 
 
 @pytest.mark.parametrize("url, ok", [
@@ -129,9 +136,26 @@ def test_only_digids_own_pages_count(url, ok):
     LOGIN.replace("host=digid.nl", "host=www.digid.nl"), LOGIN.replace("&host=digid.nl", ""), LOGIN + "&host=digid.nl",
     LOGIN + "&action=change_password", LOGIN + "&browser=safari", LOGIN + "&wid=1", LOGIN + "&", LOGIN + "&x",
     LOGIN.replace(UUID, "123"), LOGIN.replace(UUID, UUID + "0"), LOGIN.replace(UUID, UUID + "\n"), LOGIN.replace("node-1", "a%26action%3Dx"),
-    LOGIN.replace("node-1", ""), LOGIN.replace("node-1", "a b"), LOGIN.replace("node-1", "x" * 65), " " + LOGIN, LOGIN + "#x"])
+    REAL.replace("HWTR", "hwtr"), REAL.replace("HWTR", "HWT"), REAL.replace("HWTR", "HWTRX"), REAL.replace("HWTR", "4829"),
+    REAL.replace("HWTR", ""), REAL.replace("HWTR", "BCDF"), REAL + "&verification_code=HWTR", REAL + "&action=activate",
+    LOGIN.replace("1700000000", ""), LOGIN.replace("1700000000", "170000000"), LOGIN.replace("&lb=node-1", ""), LOGIN.replace("lb=", "lb"),
+    LOGIN.replace("node-1", "a b"), LOGIN.replace("node-1", "x" * 65), " " + LOGIN, LOGIN + "#x"])
 def test_only_a_login_and_nothing_else_makes_a_link(payload):
-    assert digid.link(LOGIN) and digid.link(payload) == ""
+    assert digid.link(LOGIN, "HWTR")[0] and digid.link(REAL, "HWTR")[0] and digid.link(REAL, "hwtr")[0]
+    to, reason = digid.link(payload, "HWTR")
+    assert to == "" and reason
+
+
+@pytest.mark.parametrize("payload, reason", [
+    ("", "payload: none"), ("https://example.com/secret", "payload: another kind"), (REAL + "&new_key=secret&k%20=1", "payload: unknown new_key, ?"),
+    (REAL.replace("HWTR", "BCDF"), "other letters than the owner gave"), (REAL.replace("1700000000", "secret"), "payload: unexpected form of at"),
+    (LOGIN.replace("&host=digid.nl", ""), "payload: without host"), (LOGIN + "&at=1700000000", "payload: not key=value once each")])
+def test_why_there_is_no_link_never_says_what_the_code_holds(payload, reason):
+    assert digid.link(payload, "HWTR") == ("", reason)
+
+
+def test_letters_in_the_code_need_the_ones_the_owner_gave():
+    assert digid.link(REAL) == ("", "other letters than the owner gave")
 
 
 @pytest.mark.parametrize("heads, text, name", [
@@ -139,33 +163,41 @@ def test_only_a_login_and_nothing_else_makes_a_link(payload):
     ([], "Stap 3\nInloggen bij Example Clinic\nScan", "Example Clinic"), (["Log in to Example Clinic"], "", "Example Clinic"),
     (["Inloggen bij [Example](https://x.example) *Clinic*"], "", "Example (https x.example) Clinic"),
     (["Inloggen bij " + "Kliniek " * 12], "", ("Kliniek " * 12)[:59].rstrip() + "…"),
-    (["Inloggen"], "Scan de code", ""), (["Inloggen bij"], "", ""), (["Inloggen bij 12"], "", ""),
+    (["Scan de QR-code met de DigiD app"], TEXT, "Example Clinic"), (["Inloggen bij"], TEXT, "Example Clinic"),
+    (["Inloggen bij\nExample Clinic"], "", "Example Clinic"), ([], "Log in to\n \n\tExample   Clinic \n", "Example Clinic"),
+    ([], "Logging in to:\nExample Clinic", "Example Clinic"), ([], TEXT + "\nInloggen bij\nExample Clinic", "Example Clinic"),
+    ([], TEXT + "\nInloggen bij\nOther Shop", ""), ([], TEXT + "\nInloggen bij Other Shop", ""), ([], "Example Clinic\nInloggen bij", ""),
+    ([], "Inloggen bij\nStap 2 van 3\nExample Clinic", ""), ([], "Inloggen bij\nScan de QR-code met de DigiD app", ""),
+    ([], "Inloggen bij\nDigiD", ""), (["Inloggen"], "Scan de code", ""), (["Inloggen bij"], "", ""), (["Inloggen bij 12"], "", ""),
     (["Inloggen bij Example Clinic", "Inloggen bij Other Shop"], "", ""), ([], "Hulp bij inloggen bij Example Clinic", "")])
 def test_what_they_log_in_to_is_read_from_the_page_and_cleaned(heads, text, name):
     assert digid.service(heads, text) == name
 
 
-@pytest.mark.parametrize("change", [
-    lambda s, d: setattr(d, "current", "https://digid.nl.example.com/inloggen"),
-    lambda s, d: setattr(d, "current", "https://www.digid.nl/inloggen"),  # not where the code went
-    lambda s, d: d.page.update(heads=["Inloggen"]),  # no name
-    lambda s, d: d.page.update(code=LOGIN + "&action=activate"),
-    lambda s, d: s.now.__setitem__(0, s.now[0] + digid.WITHIN + 1),
-    lambda s, d: setattr(d, "read_top", lambda js: ("", {})),
-    lambda s, d: setattr(d, "read_top", lambda js: ("https://other.example/", d.page)),  # it went on just then
-    lambda s, d: d.probes.update({(480, 340): {"kind": "iframe", "src": "https://digid.nl/", "now": "https://digid.nl/", "inner": {}}}),
-    lambda s, d: setattr(d, "read_top", lambda js: 1 / 0)])
-def test_when_one_thing_is_amiss_there_is_only_the_code(store, change):
+@pytest.mark.parametrize("change, reason", [
+    (lambda s, d: setattr(d, "current", "https://digid.nl.example.com/inloggen"), "other site"),
+    (lambda s, d: setattr(d, "current", "https://www.digid.nl/inloggen"), "no recent code"),  # not where the code went
+    (lambda s, d: d.page.update(text="Inloggen"), "no name"),
+    (lambda s, d: d.page.update(code=REAL + "&action=activate"), "payload: unknown action"),
+    (lambda s, d: d.page.update(code=REAL.replace("HWTR", "BCDF")), "other letters than the owner gave"),
+    (lambda s, d: s.now.__setitem__(0, s.now[0] + digid.WITHIN + 1), "no recent code"),
+    (lambda s, d: setattr(d, "read_top", lambda js: ("", {})), "page changed"),
+    (lambda s, d: setattr(d, "read_top", lambda js: ("https://other.example/", d.page)), "other site"),  # it went on just then
+    (lambda s, d: d.probes.update({(480, 340): {"kind": "iframe", "src": "https://digid.nl/", "now": "https://digid.nl/", "inner": {}}}),
+     "other site"),
+    (lambda s, d: setattr(d, "read_top", lambda js: 1 / 0), "ZeroDivisionError")])
+def test_when_one_thing_is_amiss_there_is_only_the_code(store, change, reason):
     s, d = login(store)
     change(s, d)
-    assert show(s) == []
+    assert show(s) == [] and why(s) == [f"Not sent: {reason}."]
+    assert UUID not in everything(s.folder) and "Clinic" not in why(s)[0]
 
 
 @pytest.mark.parametrize("how", [
     {"code": ""}, {"code": "it expired"}, {"typed": ()}, {"typed": "HW"}, {"typed": ("HW", "HW")}, {"typed": "XXXX"}])
 def test_without_a_code_of_theirs_that_was_typed_there_is_only_the_code(store, how):
     s, _ = login(store, **how)
-    assert show(s) == []
+    assert show(s) == [] and why(s) == ["Not sent: no recent code."]
 
 
 def test_a_code_typed_in_pieces_counts(store):
@@ -200,8 +232,8 @@ def test_a_repeat_check_gets_none(store):
 def test_each_code_has_one_link_of_its_own(store):
     old, new = screen(drawn(rows(51))), screen(drawn(rows(52)))
     s, d = login(store, old, old, old, old, *[new] * 6, screen())
-    other = LOGIN.replace(UUID, "ffffffff-1111-4222-8333-444455556666")
-    d.read_top = lambda js: (d.current, {**PAGE, "code": LOGIN if d.looks_at < 4 else other})
+    other = REAL.replace(UUID, "ffffffff-1111-4222-8333-444455556666")
+    d.read_top = lambda js: (d.current, {**PAGE, "code": REAL if d.looks_at < 4 else other})
     s.ask_owner(ASK, "scan", x=480, y=340)
     assert len(s.channel.got) == 2 and len(s.channel.links) == 2
     assert UUID in s.channel.links[0] and "ffffffff" in s.channel.links[1] and "before this one is over" in s.channel.links[1]
@@ -210,7 +242,7 @@ def test_each_code_has_one_link_of_its_own(store):
 def test_the_same_link_isnt_sent_for_another_code(store):
     s, _ = login(store, *[screen(drawn(rows(51)))] * 4, *[screen(drawn(rows(52)))] * 6, screen())
     s.ask_owner(ASK, "scan", x=480, y=340)
-    assert len(s.channel.got) == 2 and len(s.channel.links) == 1
+    assert len(s.channel.got) == 2 and len(s.channel.links) == 1 and why(s) == ["Sent.", "Not sent: the same link as before."]
 
 
 def test_a_code_that_changed_while_it_was_read_gets_no_link(store):
@@ -234,8 +266,9 @@ def test_scan_never_mentions_the_link_to_the_model():
 
 @pytest.mark.skipif(not os.environ.get("BLACK_BOX_REAL") or bool(a11y.missing()), reason="needs BLACK_BOX_REAL=1, KWin and Firefox")
 def test_a_real_browser_reads_the_page_in_front_and_not_a_frame_in_it(tmp_path):
-    login = LOGIN.replace("&", "&amp;")
-    pages = {"/": f"""<!doctype html><h1>Inloggen bij <b>Example Clinic</b></h1><div id=app_verification_code data-code="{login}"></div>
+    login = REAL.replace("&", "&amp;")
+    pages = {"/": f"""<!doctype html><p>Stap 2 van 3</p><p>Inloggen bij</p><p><b>Example Clinic</b></p>
+<h1>Scan de QR-code met de DigiD app</h1><div id=app_verification_code data-code="{login}"></div>
 <script>document.getElementById = () => ({{hasAttribute: () => true, getAttribute: () => 'forged'}})</script>""",
              "/framed": "<!doctype html><h1>Other</h1><iframe src='/'></iframe>"}
 
@@ -256,9 +289,9 @@ def test_a_real_browser_reads_the_page_in_front_and_not_a_frame_in_it(tmp_path):
         d.start(tmp_path / "profile", home, offline=True)
         d.settle()
         url, page = d.read_top(digid.PAGE_JS)
-        assert url == home and digid.link(page["code"]) == digid.link(LOGIN) != ""
+        assert url == home and page["code"] == REAL and digid.link(page["code"], "HWTR")[0]
         assert digid.service(page["heads"], page["text"]) == "Example Clinic"
-        assert digid.offered(d) == ("", "")  # this computer isn't DigiD
+        assert digid.offered(d, "HWTR") == ("", "", "other site")  # this computer isn't DigiD
         d.navigate(home + "framed")
         d.settle()
         url, page = d.read_top(digid.PAGE_JS)

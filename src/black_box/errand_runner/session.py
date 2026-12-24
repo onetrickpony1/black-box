@@ -775,22 +775,39 @@ class Session:
 
     def _app_link(self, code: qr.Code | None, hosts: list[str]) -> None:
         """Sends the link that opens the DigiD app on their phone, after the picture of the code it is for, when all that digid.py
-        asks for is so. The picture has gone whatever happens here, and why there is no link is logged without the page's words."""
+        asks for is so. The picture has gone whatever happens here. Why there is no link is logged, without the page's words."""
         try:
-            if self.check or not code or not digid.wanted():
-                return
-            typed, now = self._typed_code, self.clock()
-            if not typed or typed[0] != hosts or len(hosts) != 1 or not 0 <= now - typed[1] <= digid.WITHIN:
-                return
-            name, to = digid.offered(self.desktop)
-            there = qr.find(self.desktop.picture(), *code.middle)  # the page may have gone on to another code meanwhile
-            if not to or to == self._linked or not there or there.rows != code.rows:
-                return
-            again, self._linked = bool(self._linked), to
-            went = self.channel.post_unkept(f"🧭 {headed(self.label, digid.message(name, to, again))}")
-            self._log("app_link", {}, "Sent." if went else "Not sent.")
+            if why := self._no_app_link(code, hosts):
+                self._log("app_link", {}, f"Not sent: {why}.")
         except Exception as exc:  # noqa: BLE001 - the code itself has been sent
             self._log("app_link", {}, f"Not sent: {type(exc).__name__}.")
+
+    def _no_app_link(self, code: qr.Code | None, hosts: list[str]) -> str:
+        """Sends it, or says why not."""
+        if self.check:
+            return "a repeat check"
+        if not digid.wanted():
+            return "off"
+        if len(hosts) != 1 or not digid.on_site(self.desktop.url()):
+            return "other site"
+        if not code:
+            return "no QR code read"
+        typed, now = self._typed_code, self.clock()
+        if not typed or not self.code or typed[0] != hosts or not 0 <= now - typed[1] <= digid.WITHIN:
+            return "no recent code"
+        name, to, why = digid.offered(self.desktop, self.code.code)
+        if why:
+            return why
+        there = qr.find(self.desktop.picture(), *code.middle)  # the page may have gone on to another code meanwhile
+        if not there or there.rows != code.rows:
+            return "page changed"
+        if to == self._linked:
+            return "the same link as before"
+        again, self._linked = bool(self._linked), to
+        if not self.channel.post_unkept(f"🧭 {headed(self.label, digid.message(name, to, again))}"):
+            return "the message didn't go"
+        self._log("app_link", {}, "Sent.")
+        return ""
 
     def _unsent(self, n: int, kind: str, question: str, exc: Exception) -> Reply:
         """A question that couldn't be sent is over at once. What the owner said just then isn't its answer, but a message

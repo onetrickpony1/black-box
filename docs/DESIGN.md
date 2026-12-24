@@ -695,11 +695,15 @@ changes nothing in what is found.
   stops the owner from approving a login somebody else started. The limits stand in for it, since together they tie the link to a login the owner
   has just taken part in: the page in front is https on `digid.nl` or under it, by the address the browser gives, and not in a frame; the owner
   gave this errand a code on that same host in the last ten minutes, and all of it was typed; the message names what they
-  log in to, read from the page ("Inloggen bij ..."), to compare with the app before their PIN; and the code holds a login with exactly
-  the four known parts and nothing else. When one of these fails there is only the QR code. A repeat check never gets here. What they don't cover: an owner who
+  log in to, read from the page (the line after "Inloggen bij", or the rest of that line), to compare with the app before their PIN; and the
+  code holds a login with the known parts and nothing else. On the page as it is now one of those parts is the app's letters. When they
+  are there they have to be the ones the owner gave from their app, which gives back a part of the comparison the link skips: it ties this
+  very code to the letters on their phone. It doesn't say who the login is for, so the name still counts. When one of these fails there is only the QR code, and
+  `steps.jsonl` says why in fixed words ("no name", "payload: unknown action"), never what the page or the code said. Whether the
+  app accepts such a link isn't known yet. A repeat check never gets here. What they don't cover: an owner who
   doesn't read the name, and an errand that a page talked into another login than the one asked for, when the owner gives the code for it all the same.
 - *That link is a secret.* It goes in a message of its own, through the standard input of `wrong-number notify`, so it isn't in the process
-  list, `posted.jsonl`, the suggestion or the errand's folder. `steps.jsonl` says only that one was sent. A new code gets a new link. What stays is the message
+  list, `posted.jsonl`, the suggestion or the errand's folder. `steps.jsonl` says only whether one was sent. A new code gets a new link. What stays is the message
   itself, on the chat server and the phone, and in wrong-number's memory for replies: answer that message with Reply, and the chat's Claude gets the
   link quoted. Tapping it allows nothing in black-box.
 - *Refused here isn't refused there.* A refusal says that the site never got it, and a summary that blames the site after one goes
